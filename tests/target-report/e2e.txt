@@ -1,8 +1,0 @@
-== PAM end-to-end path on the REAL target filesystem ==
-source fs: tmpfs          tmpfs   7072472 945300   6127172  14% /tmp
-disk1  fs: tmpfs          tmpfs   7072472 945300   6127172  14% /tmp
-disk2  fs: tmpfs          tmpfs   7072472 945300   6127172  14% /tmp
-ingested 12 files; replicas verified on 2 storage spaces
-corruption check: replica cc1cb6082f4a... vs logical 4b0a44c7359e... -> DETECTED
-missing-replica check: removed img_2.jpg from disk2; other copy present=True
-E2E RESULT: PASS

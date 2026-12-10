@@ -10,3 +10,6 @@ build/
 dist/
 .pytest_cache/
 .coverage
+
+# Generated test output (from tests/target_validate.sh runs)
+tests/target-report/
