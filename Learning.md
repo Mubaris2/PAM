@@ -1,0 +1,386 @@
+# What we are building
+
+PAM (Personal Archive Manager) is a desktop application for people who have years of photos and videos scattered across old computers, external drives, USB sticks, and CDs. Instead of organizing files into complicated folder structures, PAM uses tags and metadata to help you find what you need. The app makes sure your memories are safely copied to multiple places before it ever deletes the original, and it always verifies the copies actually worked.
+
+You see a thumbnail grid of your media, can search by tags or dates, and the app handles the complicated work of tracking which files are stored where and whether they're safe to delete.
+
+# How it works
+
+PAM separates three concepts:
+- **Logical media**: the photo or video itself, identified by its content
+- **Physical replicas**: actual file copies on different storage devices
+- **Storage spaces**: the hard drives, cloud accounts, or other places that hold replicas
+
+The database tracks metadata, tags, relationships, and job state. Physical files stay as normal files on your storage devices.
+
+**Main parts:**
+- `src/pam/db/`: Database schema, migrations, and models for media, replicas, storage, metadata, tags, jobs
+- `src/pam/storage/`: Detects and registers local storage spaces and cloud providers, tracks physical device identity
+- `src/pam/media/`: Hashes files with SHA-256, creates logical media records, detects duplicates
+- `src/pam/replication/`: Copies files, verifies copies match original hash, tracks replica states
+- `src/pam/metadata/`: Extracts metadata with ExifTool and FFprobe, stores base metadata plus user overrides
+- `src/pam/tags/`: Tag creation, assignment, autocomplete, Boolean filtering, temporary groups
+- `src/pam/search/`: Quick text search and advanced image-focused queries
+- `src/pam/ingestion/`: Discovers media from directories and optical discs, presents items for acceptance
+- `src/pam/deletion/`: Calculates when two independent verified copies exist, manages safe deletion workflow
+- `src/pam/jobs/`: Persistent job system with priorities, checkpointing, crash recovery
+- `src/pam/catalogue/`: Generates exports with thumbnails, creates encrypted portable catalogues
+- `src/pam/thumbnails/`: Lazy thumbnail generation with Pillow and FFmpeg
+- `src/pam/ui/`: PySide6 desktop interface with six main sections
+
+# Concepts you need
+
+## Content-addressable storage
+- What it is: Files are identified by their content hash (SHA-256), not just their filename
+- Why this project needs it: Two identical photos from different sources are recognized as one logical item with multiple physical copies, preventing waste and confusion
+- Where it shows up: `src/pam/media/hasher.py`, duplicate detection in ingestion workflow
+
+## Replica state machine
+- What it is: Each physical copy moves through states like planned, copying, copied-but-unverified, verified, missing, corrupted
+- Why this project needs it: PAM must distinguish between "we started copying" and "we verified the copy worked" because only verified copies count toward the two-copy safety rule
+- Where it shows up: `src/pam/replication/state_machine.py`, deletion eligibility calculation
+
+## Two-phase metadata with overrides
+- What it is: Original extracted metadata is preserved in a base layer, user corrections go in an override layer
+- Why this project needs it: When you fix a wrong date, PAM shows your correction but keeps the original extraction so you can re-extract or audit later
+- Where it shows up: `src/pam/metadata/models.py`, `src/pam/metadata/merge.py`
+
+## Job checkpointing for crash recovery
+- What it is: Long operations save progress periodically so they can resume safely after crashes
+- Why this project needs it: Copying 50 GB should not restart from zero if the app crashes after 40 GB, but destructive operations must verify filesystem state before resuming
+- Where it shows up: `src/pam/jobs/checkpoint.py`, `src/pam/jobs/recovery.py`
+
+## Physical independence calculation
+- What it is: PAM distinguishes separate physical hard drives from multiple partitions on one drive
+- Why this project needs it: Two copies on two partitions of the same drive are not safe against drive failure, so they don't satisfy the two-copy deletion rule
+- Where it shows up: `src/pam/storage/discovery.py`, deletion eligibility logic
+
+## XDG Base Directory Specification
+- What it is: Linux standard for where apps store data (`~/.local/share`), config (`~/.config`), and cache (`~/.cache`)
+- Why this project needs it: Well-behaved Linux apps follow this standard so users can back up, clean, or migrate data predictably
+- Where it shows up: `src/pam/config.py`, application initialization
+
+## Modular extractor registry
+- What it is: Metadata extractors (ExifTool, FFprobe) are plugins that can be enabled, disabled, or added without changing core code
+- Why this project needs it: Different users have different tools installed, and future extractors can be added without rewriting the system
+- Where it shows up: `src/pam/metadata/registry.py`, extractor management UI
+
+## Priority-based job scheduling
+- What it is: Jobs have priority levels (Critical, High, Normal, Low) and higher priority work gets resources first
+- Why this project needs it: Corruption recovery must not wait behind thumbnail generation, but thumbnail generation can be deprioritized during ingestion
+- Where it shows up: `src/pam/jobs/scheduler.py`, worker thread allocation
+
+## Lazy loading with virtual scrolling
+- What it is: UI only renders visible thumbnails and loads more as you scroll
+- Why this project needs it: Rendering 10,000 thumbnails at once would freeze the interface and waste memory
+- Where it shows up: `src/pam/ui/archive/thumbnail_grid.py`
+
+## Tag groups as search expressions
+- What it is: Temporary combinations like "(family OR friends) AND vacation" that can be reused and pinned
+- Why this project needs it: Complex searches should not require rebuilding from scratch every time, and deleting a constituent tag must prompt about dependent groups
+- Where it shows up: `src/pam/tags/groups.py`, `src/pam/tags/expressions.py`
+
+# Step by step: what you will learn
+
+## Step 1: Project foundation and database schema
+You learn how to structure a Python project with proper dependency management and database migrations. The schema design shows how to separate logical media from physical replicas, store metadata in base and override layers, and track jobs with stable config versus mutable checkpoint data.
+
+**Exercise:** Add a new metadata field to the base metadata table. Write the migration, apply it, then write code to populate that field during extraction.
+
+**Check question:** Why does PAM store base metadata and user overrides in separate structures rather than overwriting the extracted values?
+
+**What was built:** Python project scaffold with `pyproject.toml` (setuptools, src layout, PySide6/Pillow/cryptography deps, `pam` console script). XDG-aware `src/pam/config.py` resolves data/config/cache dirs and creates them on load/save. `src/pam/logging_config.py` adds rotating file (5 MB × 3 backups) plus console handlers. `src/pam/db/schema.py` wraps SQLite with WAL and foreign keys and runs numbered `.sql` migrations from `src/pam/db/migrations/`, recording applied versions in `schema_migrations`. `001_initial.sql` creates 15 tables: storage spaces, logical media, replicas, base metadata, metadata overrides, tags, assignments, tag groups/dependencies/history, jobs, job events, tombstones, and ingestion sources/items. CLI entry points are `pam` and `python -m pam.db.migrate`. `README.md` documents dependencies, XDG paths, and the Linux Mint target. Nothing differed from the plan.
+
+## Step 2: Storage space registration and identity
+You learn how Linux identifies storage devices with UUIDs and how to distinguish a physical device from partitions on that device. This is fundamental to calculating whether two copies are truly independent.
+
+**Exercise:** Connect a USB drive with two partitions. Verify that PAM recognizes them as the same physical device.
+
+**Check question:** Why must PAM never count two partitions on the same physical drive as independent copies?
+
+## Step 3: Content hashing and logical media identity
+You learn how SHA-256 hashing creates a stable identifier for file content, enabling duplicate detection and integrity verification throughout the system.
+
+**Exercise:** Hash two identical files with different names. Verify PAM treats them as one logical media item.
+
+**Check question:** What would go wrong if PAM used filenames instead of content hashes as the primary identifier?
+
+## Step 4: Physical replica tracking and verification
+You learn the replica state machine that tracks the journey from "planned" to "verified" and how only verified replicas count toward safety guarantees.
+
+**Exercise:** Corrupt a replica file by modifying one byte. Run verification and observe the state transition to "corrupted."
+
+**Check question:** Why does PAM have a "copied but not yet verified" state instead of considering the copy immediately safe?
+
+## Step 5: Metadata extraction with ExifTool and FFprobe
+You learn how to wrap external command-line tools, parse their JSON output, and handle cases where tools are unavailable.
+
+**Exercise:** Extract metadata from a JPEG that has no EXIF data. What fields are still available?
+
+**Check question:** Why does PAM use external tools instead of building a metadata parser into the application?
+
+## Step 6: Metadata override layer and user corrections
+You learn how to implement a two-layer data model where user edits preserve the original extracted values.
+
+**Exercise:** Extract metadata from a photo with wrong date, store a user override with correct date, then re-extract. Verify override persists and original extraction updates.
+
+**Check question:** When would you want to see the original extracted metadata even though an override exists?
+
+## Step 7: Job system with persistent state and checkpoints
+You learn how to design a job system that persists across application restarts and uses checkpoint data for safe resumption.
+
+**Exercise:** Start a copy job, record checkpoint data after 50% progress, then simulate restart. Verify job resumes from checkpoint.
+
+**Check question:** Why does PAM separate job_config (stable intent) from checkpoint_data (mutable progress)?
+
+## Step 8: Safe job resumption and crash recovery
+You learn conservative crash recovery that verifies filesystem state before assuming an interrupted operation completed successfully.
+
+**Exercise:** Start a copy operation, kill the application mid-copy, restart, and observe reconciliation checking actual file state.
+
+**Check question:** Why must destructive operations be marked for manual review after a crash instead of auto-resuming?
+
+## Step 9: Directory and removable media ingestion workflow
+You learn how to build a review-before-commit workflow where users see what will be ingested and can skip items.
+
+**Exercise:** Import a directory containing both photos and text files. Verify text files can be skipped and remain at source.
+
+**Check question:** Why do skipped items never become deletion candidates?
+
+## Step 10: Local replication to selected storage spaces
+You learn how to copy files to multiple destinations, track each copy's state independently, and verify each copy matches the original hash.
+
+**Exercise:** Replicate one media item to two registered storage spaces. Verify both replicas reach "verified" state.
+
+**Check question:** What happens if one replica copy succeeds but verification fails?
+
+## Step 11: Deletion eligibility and source deletion workflow
+You learn the two-independent-verified-copy rule and how to calculate independence using physical device identity.
+
+**Exercise:** Create one verified replica on a different partition of the same disk. Verify source is not deletion-eligible.
+
+**Check question:** Why does reconnect-triggered deletion use one confirmation for the batch instead of one per file?
+
+## Step 12: Missing replica detection and reconnection reconciliation
+You learn how to handle storage devices that disconnect and reconnect, marking replicas missing when unavailable and re-verifying on reconnection.
+
+**Exercise:** Disconnect a storage device, observe replicas marked missing, reconnect, observe re-verification.
+
+**Check question:** Why must PAM re-verify replicas after reconnection instead of trusting the previous verified state?
+
+## Step 13: Corruption detection, isolation, and recovery
+You learn how integrity scanning protects against bit rot and how corrupted replicas are isolated from normal use.
+
+**Exercise:** Manually corrupt a replica, run integrity scan, verify replica marked corrupted and excluded from deletion eligibility.
+
+**Check question:** How does recovery determine which replica is the healthy source for re-copying?
+
+## Step 14: Tag system with IDs, autocomplete, and manual assignment
+You learn how stable tag IDs enable tag renaming and how autocomplete improves tagging workflow efficiency.
+
+**Exercise:** Create tag "vacation2024", assign to 10 items, rename tag to "vacation-2024", verify assignments preserved.
+
+**Check question:** Why use tag IDs instead of tag names as the foreign key in assignment records?
+
+## Step 15: Automatic tag suggestions
+You learn how to analyze metadata to generate useful tag suggestions and present them for user review before acceptance.
+
+**Exercise:** Ingest photos with location metadata. Verify location-based tag suggestions appear for user review.
+
+**Check question:** Why must automatic tag suggestions be reviewed by the user instead of applied immediately?
+
+## Step 16: Boolean tag filtering with AND and OR
+You learn how to translate set logic into SQL queries that efficiently filter large media collections.
+
+**Exercise:** Create two tags, assign first to items A and B, second to items B and C. Verify AND returns only B, OR returns A, B, C.
+
+**Check question:** How would you implement "all items tagged X but not tagged Y" using Boolean logic?
+
+## Step 17: Temporary tag groups with history and pinning
+You learn how to store structured search expressions, maintain history, and handle tag deletion dependencies.
+
+**Exercise:** Create group "(family OR friends) AND vacation", use it twice to verify history, delete "family" tag and verify dependency prompt.
+
+**Check question:** Why must tag deletion check for dependent groups instead of silently rewriting group expressions?
+
+## Step 18: Thumbnail generation with Pillow
+You learn lazy generation strategies that balance responsiveness with eventual completeness.
+
+**Exercise:** Open archive with 100 items, verify only visible thumbnails generate, scroll and verify new thumbnails generate on demand.
+
+**Check question:** Why generate thumbnails at Low priority instead of High priority during ingestion?
+
+## Step 19: Archive browsing UI with lazy loading
+You learn virtual scrolling that renders only visible items and conditional preview panels based on selection state.
+
+**Exercise:** Select one item and verify preview shows, select multiple items and verify bulk actions show, deselect and verify panel hides.
+
+**Check question:** Why hide the preview panel when nothing is selected instead of showing a placeholder?
+
+## Step 20: Configurable quick search
+You learn how to make search behavior user-controllable through settings rather than hardcoding which fields are searchable.
+
+**Exercise:** Add a custom metadata field, enable it in search settings, verify quick search matches that field's content.
+
+**Check question:** Why make quick-search fields configurable instead of always searching all metadata?
+
+## Step 21: Advanced Search panel with ranges and Boolean logic
+You learn query builder UI patterns that make complex searches accessible without requiring query language syntax knowledge.
+
+**Exercise:** Build query for "vacation tag AND date between 2020-2025 AND resolution >1920px", verify correct results.
+
+**Check question:** How does the advanced Search panel differ from quick search in the Archive section?
+
+## Step 22: Ingestion UI with per-item inclusion states
+You learn review-before-commit UI patterns that give users control before irreversible operations begin.
+
+**Exercise:** Ingest directory, skip 3 items, verify they remain at source after ingestion completes, then re-include them in a second ingestion.
+
+**Check question:** Why show Pending as a separate state instead of just Accept and Skip?
+
+## Step 23: Optical media ingestion with imaging fallback
+You learn progressive fallback strategies where fast methods are tried first and expensive recovery is used only when needed.
+
+**Exercise:** Create a test scenario with partially unreadable optical media and observe direct extraction fail then imaging fallback succeed.
+
+**Check question:** Why use ddrescue for imaging instead of a simple `dd` command?
+
+## Step 24: Metadata extractor management UI
+You learn how to build management interfaces for modular components and how to handle unavailable dependencies gracefully.
+
+**Exercise:** Disable ExifTool extractor, ingest image, verify extraction skipped, re-extract after enabling.
+
+**Check question:** Why should PAM never automatically install system packages like ExifTool?
+
+## Step 25: Storage management UI
+You learn discovery-on-demand patterns that avoid continuous background scanning and how to present device-partition hierarchies clearly.
+
+**Exercise:** Connect new USB drive while Storage section is open, click scan, verify new device appears in discovery list.
+
+**Check question:** Why discover storage only when entering the Storage section instead of continuously scanning?
+
+## Step 26: Cloud provider integration with rclone
+You learn how to wrap external tools that handle complex authentication and protocol variations across dozens of providers.
+
+**Exercise:** Configure rclone with a test cloud provider, upload media, verify replica tracked with provider-specific metadata.
+
+**Check question:** Why use rclone instead of implementing provider APIs directly in PAM?
+
+## Step 27: Global internet bandwidth management
+You learn resource allocation patterns with global caps and per-consumer limits that dynamically adjust to actual usage.
+
+**Exercise:** Set global bandwidth to 10 MB/s, configure two providers at 6 MB/s each, verify they share dynamically but never exceed global cap.
+
+**Check question:** Why implement borrowing between providers instead of fixed static allocations?
+
+## Step 28: Deletion UI and confirmation workflow
+You learn explicit confirmation patterns for irreversible operations and how to present batch decisions clearly.
+
+**Exercise:** Complete replication to two independent storage spaces, verify items appear in deletion candidates, cancel confirmation, verify source preserved.
+
+**Check question:** Why show deletion candidates in a separate Deletion section instead of immediately after ingestion?
+
+## Step 29: Recovery workflow UI
+You learn how to guide users through corrective operations when safety guarantees are violated.
+
+**Exercise:** Mark a replica as missing, verify media appears in recovery interface, execute recovery, verify replica restored and verified.
+
+**Check question:** Why require explicit confirmation for recovery operations instead of auto-recovering?
+
+## Step 30: Catalogue generation workflow
+You learn how to export filtered subsets of large datasets with derived artifacts like thumbnails.
+
+**Exercise:** Filter archive to show only 2024 vacation photos, generate catalogue, verify only filtered items and their thumbnails are included.
+
+**Check question:** Why track catalogue generation as a Normal priority job instead of Critical or High?
+
+## Step 31: Portable catalogue with password-based AES-256 encryption
+You learn password-based encryption with key derivation and how to build self-contained portable artifacts.
+
+**Exercise:** Generate encrypted portable catalogue, copy to different computer without PAM installed, unlock with password in standalone viewer.
+
+**Check question:** Why use password-based encryption instead of key files for the portable catalogue?
+
+## Step 32: Settings panel with centralized persistence
+You learn how to organize related settings coherently and persist changes immediately to avoid surprising users.
+
+**Exercise:** Change thumbnail grid density to a custom value, restart application, verify setting persisted.
+
+**Check question:** Why use XDG config directory instead of a database table for settings storage?
+
+## Step 33: Main window navigation and section routing
+You learn single-window navigation patterns with section persistence across restarts.
+
+**Exercise:** Navigate to Storage section, restart application, verify Storage section is active on restart.
+
+**Check question:** Why default to Archive section on first launch instead of remembering there's no previous section?
+
+## Step 34: Job progress and log visibility
+You learn how to make background work observable with parent-child relationships and detailed progress tracking.
+
+**Exercise:** Start ingestion creating 50 child copy jobs, expand parent job in UI, verify individual child progress visible.
+
+**Check question:** Why convert UTC timestamps to IST for display instead of storing IST directly?
+
+## Step 35: Desktop notifications for important events
+You learn selective notification patterns that inform without overwhelming.
+
+**Exercise:** Complete High priority replication job, verify desktop notification appears, click notification action, verify relevant section opens.
+
+**Check question:** Why notify only for important events instead of all job completions?
+
+## Step 36: Application packaging and Linux Mint testing environment
+You learn cross-distribution testing strategies and how to document environment assumptions clearly.
+
+**Exercise:** Set up Linux Mint VM or container, install PAM and dependencies, run full ingestion workflow, document any Mint-specific issues.
+
+**Check question:** Why test on Linux Mint specifically even though development happens on Arch?
+
+## Step 37: Integration testing and acceptance validation
+You learn end-to-end testing strategies that validate entire user workflows rather than isolated units.
+
+**Exercise:** Write integration test that ingests media, replicates to two storage spaces, verifies copies, deletes source, and verifies tombstone created.
+
+**Check question:** Why write integration tests that span multiple modules instead of only unit tests per module?
+
+# Words to know
+
+**Logical media**: The abstract representation of a photo or video identified by its content hash, independent of where physical copies exist
+
+**Physical replica**: An actual file copy on a specific storage device
+
+**Storage space**: A registered location that can hold replicas, such as a local hard drive partition or cloud provider account
+
+**Verification**: The process of re-hashing a replica and comparing to the original content hash to confirm integrity
+
+**Independence**: Two replicas are independent when they're on separate physical devices, not just different partitions of one device
+
+**Base metadata**: Original metadata extracted from media file by tools like ExifTool
+
+**Override metadata**: User corrections that take precedence over base metadata when displaying effective values
+
+**Job checkpoint**: Progress snapshot that allows safe resumption after crash or restart
+
+**Deletion eligibility**: The state where two verified independent replicas exist and source can safely be deleted
+
+**Tombstone**: Minimal record of a deleted media item with ID, timestamp, and reason
+
+**Tag group**: Temporary reusable search expression combining multiple tags with Boolean logic
+
+**Portable catalogue**: Encrypted self-contained package with thumbnails and metadata usable independently of main PAM installation
+
+**XDG Base Directory**: Linux standard specifying where applications store data, config, and cache files
+
+**Modular monolith**: Architecture with clear module boundaries but deployed as a single application
+
+**Lazy loading**: Strategy where expensive operations like thumbnail generation happen on demand rather than all at once
+
+**Priority preemption**: Pausing or throttling lower-priority work when higher-priority work arrives, without forcibly terminating active operations
+
+**Content-addressable storage**: System where content is identified by hash of its data rather than arbitrary names or locations
+
+**Two-phase metadata**: Design pattern separating extracted base values from user corrections to preserve both
+
+**Replica state machine**: The formal states and transitions a physical copy moves through from planned to verified or failed
+
+**Internet bandwidth budget**: Global and per-provider limits on upload/download speeds with dynamic allocation between active consumers
