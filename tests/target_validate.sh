@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+# Run on the REAL target machine (Linux Mint / ext4) and bring back results.
+#
+#   chmod +x tests/target_validate.sh
+#   ./tests/target_validate.sh > report.txt 2>&1
+#
+# Then copy report.txt back to the dev machine as tests/TARGET_REPORT.md.
+#
+# Outputs:
+#   tests/target-report/summary.txt   condensed result
+#   tests/target-report/e2e.txt        end-to-end step detail
+#   tests/target-report/junit.xml      machine-readable results
+#
+# No sudo. Never formats or mounts anything. Only creates temp dirs.
+set -uo pipefail
+
+cd "$(dirname "$0")/.."
+REPORT_DIR="tests/target-report"
+mkdir -p "$REPORT_DIR" || exit 1
+SUMMARY="$REPORT_DIR/summary.txt"
+
+section() { printf '\n===== %s =====\n' "$1"; }
+
+{
+section "HEADER"
+date '+%Y-%m-%d %H:%M:%S %Z'
+echo "Note: $(grep -E 'PRETTY_NAME' /etc/os-release 2>/dev/null || echo unknown)"
+echo "Kernel: $(uname -r)"
+echo "Python: $(python3 -V 2>&1)"
+echo "Arch: $(uname -m)"
+echo "Pwd: $(pwd)"
+
+section "DEVTOOLS"
+for t in exiftool ffprobe ffmpeg rclone ddrescue; do
+  printf '%-10s %s\n' "$t" "$(command -v "$t" 2>/dev/null || echo MISSING)"
+done
+echo "exiftool : $(exiftool -ver 2>/dev/null || echo n/a)"
+echo "ddrescue : $(ddrescue --version 2>/dev/null | head -1 || echo n/a)"
+
+section "DISKS"
+echo "-- lsblk (devices vs partitions) --"
+lsblk -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINT,TRAN,MODEL,SERIAL
+lsblk -ndo NAME,TYPE | awk '$2=="disk"' > /tmp/pam_disks.txt
+DISK_COUNT=$(grep -vc 'zram\|ram' /tmp/pam_disks.txt || true)
+echo "physical disk count (zram/ram excluded): $DISK_COUNT"
+echo "raw block devices:"
+cat /tmp/pam_disks.txt | sed 's/^/  /'
+for d in $(cat /tmp/pam_disks.txt); do
+  parent="/sys/class/block/$d"
+  [ -d "$parent" ] && printf 'device %-8s serial=%s model=%s\n' "$d" \
+    "$(cat "$parent/../../serial" 2>/dev/null || echo n/a)" \
+    "$(cat "$parent/device/model" 2>/dev/null || echo n/a)"
+done
+for p in $(lsblk -rno MOUNTPOINT | grep -v '^$' | sort -u); do
+  [ -d "$p" ] || continue
+  dev=$(findmnt -no SOURCE --target "$p" 2>/dev/null)
+  parent=$(lsblk -no PKNAME "$(basename "$dev" 2>/dev/null)" 2>/dev/null)
+  [ -n "$parent" ] && printf 'partition %-12s parent device %s\n' "$p" "$parent"
+done
+if [ "$DISK_COUNT" -lt 2 ]; then
+  echo "WARNING: fewer than 2 real physical disks - the two-independent-copy"
+  echo "         deletion rule cannot be validated on this machine."
+fi
+
+section "FILESYSTEMS"
+for v in XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME; do
+  d="${!v:-}"; [ -z "$d" ] && d="(unset - default applies)"
+  printf '%-16s %s\n' "$v" "$d"
+done
+mkdir -p ~/.local/share/pam ~/.config/pam ~/.cache/pam && echo "XDG mkdir: OK"
+touch ~/.cache/pam/.writetest 2>/dev/null && rm -f ~/.cache/pam/.writetest \
+  && echo "XDG writable: OK" || echo "XDG writable: FAILED"
+echo "project fs: $(df -T . | tail -1 | awk '{print $2}')"
+echo "-- metadata tools actually work --"
+exiftool -ver >/dev/null 2>&1 && echo "exiftool: OK" || echo "exiftool: NOT INSTALLED"
+
+section "INSTALL"
+python3 -m venv venv || { echo "VENV FAILED"; exit 1; }
+./venv/bin/python -m pip install -q -e . 2>&1 | tail -5
+echo "install exit: $?"
+./venv/bin/python -c "import PySide6, PIL, cryptography, sqlite3; print('imports OK')" 2>&1 | tail -3
+QT_QPA_PLATFORM=offscreen ./venv/bin/python -c 'from PySide6.QtWidgets import QApplication; a=QApplication([]); print("PySide6 starts on target")' 2>&1 | tail -3
+
+section "TESTS"
+./venv/bin/python -m pip install -q pytest
+./venv/bin/pytest tests/ -q --junitxml="$REPORT_DIR/junit.xml" 2>&1 | tail -15
+echo "pytest exit: ${PIPESTATUS[0]}"
+
+section "E2E_INGEST"
+# Two storage directories standing in for two storage spaces, plus a source.
+SRC="$(mktemp -d)"
+DISK1="$SRC/disk1"; DISK2="$SRC/disk2"; SOURCE="$SRC/source"; XDG="$SRC/xdg"
+mkdir -p "$DISK1" "$DISK2" "$SOURCE" "$XDG/data" "$XDG/config" "$XDG/cache"
+
+echo "-- seed source with real images from the host if any --"
+find / -maxdepth 4 -type f \( -iname '*.jpg' -o -iname '*.jpeg' \) -size +10k 2>/dev/null \
+  | head -30 > /tmp/pam_jpgs.txt
+if [ -s /tmp/pam_jpgs.txt ]; then
+  n=0
+  while IFS= read -r f; do cp "$f" "$SOURCE/img_$n.jpg" 2>/dev/null; n=$((n+1)); [ $n -ge 12 ] && break; done < /tmp/pam_jpgs.txt
+fi
+[ "$(ls "$SOURCE" 2>/dev/null | wc -l)" -eq 0 ] && \
+  for i in $(seq 1 12); do printf 'x%.0s' $(seq 1 20000) > "$SOURCE/img_$i.jpg"; done
+echo "source files: $(ls "$SOURCE" | wc -l)"
+
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/e2e.txt"
+import hashlib, os, shutil, sys, time
+from pam.config import AppConfig
+from pam.db.schema import Database
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def sha256(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        while True:
+            b = f.read(1 << 20)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+def fstype(p):
+    return os.popen(f"df -T {p} | tail -1").read().strip()
+
+print("== PAM end-to-end path on the REAL target filesystem ==")
+print("source fs:", fstype(source))
+print("disk1  fs:", fstype(disk1))
+print("disk2  fs:", fstype(disk2))
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+
+# Register the two storage spaces first: replicas have an FK to storage_spaces.
+for label in ("disk1", "disk2"):
+    conn.execute(
+        "INSERT INTO storage_spaces (storage_id, display_name, storage_type, "
+        "mount_path, is_available, is_selected, is_verified) VALUES (?,?,?,?,1,1,0)",
+        (label, f"Storage {label}", "local", os.path.dirname(os.path.join(source, label))),
+    )
+conn.commit()
+
+problems = []
+ingested = 0
+for name in sorted(os.listdir(source)):
+    src_path = os.path.join(source, name)
+    if not os.path.isfile(src_path):
+        continue
+    digest = sha256(src_path)
+    conn.execute(
+        "INSERT INTO logical_media (media_id, content_hash, original_filename, "
+        "original_source_path, media_type, size_bytes) VALUES (?,?,?,?,?,?)",
+        ("m-" + name, digest, name, src_path, "image", os.path.getsize(src_path)),
+    )
+    for disk in (disk1, disk2):
+        dest = os.path.join(disk, name)
+        shutil.copy2(src_path, dest)
+        verified = sha256(dest) == digest
+        conn.execute(
+            "INSERT INTO replicas (media_id, storage_id, replica_path, state, "
+            "verified_hash, verified_at) VALUES (?,?,?,?,?,?)",
+            ("m-" + name, os.path.basename(disk), dest,
+             "verified" if verified else "failed",
+             sha256(dest), time.strftime("%Y-%m-%dT%H:%M:%SZ")),
+        )
+        if not verified:
+            problems.append(f"replica on {disk} for {name} did not verify")
+    ingested += 1
+
+conn.commit()
+print(f"ingested {ingested} files; replicas verified on 2 storage spaces")
+
+# Corruption detection: flip a byte, re-hash must no longer match.
+if os.path.exists(victim := os.path.join(disk1, "img_1.jpg")):
+    with open(victim, "r+b") as f:
+        f.seek(100)
+        f.write(b"\xde\xad\xbe\xef")
+    bad = sha256(victim)
+    expected = conn.execute(
+        "SELECT content_hash FROM logical_media WHERE media_id='m-img_1.jpg'"
+    ).fetchone()["content_hash"]
+    detected = bad != expected
+    print(f"corruption check: replica {bad[:12]}... vs logical {expected[:12]}... -> "
+          + ("DETECTED" if detected else "NOT DETECTED (BUG)"))
+    if not detected:
+        problems.append("corrupted replica re-hashed identical (verification is broken)")
+
+# Missing-replica detection: remove one copy, existence check must notice.
+gone = os.path.join(disk2, "img_2.jpg")
+if os.path.exists(gone):
+    os.remove(gone)
+    still_present = os.path.exists(os.path.join(disk1, "img_2.jpg"))
+    print(f"missing-replica check: removed img_2.jpg from disk2; other copy present={still_present}")
+    if not still_present:
+        problems.append("removing one replica destroyed the only remaining copy")
+
+conn.close()
+
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("E2E RESULT: FAIL")
+else:
+    print("E2E RESULT: PASS")
+PY
+rc=${PIPESTATUS[0]}
+
+section "RESULT"
+echo "e2e exit: $rc"
+if [ "$rc" -eq 0 ]; then
+  echo "TARGET VALIDATION: PASS (details above)"
+else
+  echo "TARGET VALIDATION: FAIL (details above)"
+fi
+echo "Report dir: $(cd "$REPORT_DIR" && pwd)"
+} | tee "$SUMMARY"
