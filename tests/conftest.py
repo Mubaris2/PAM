@@ -42,6 +42,7 @@ def db(tmp_path: Path) -> Iterator[Database]:
     """A fresh, migrated database in a temp directory."""
     database = Database(tmp_path / "pam.db")
     database.connect()
+    database.migrate()
     yield database
     database.close()
 

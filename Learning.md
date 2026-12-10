@@ -98,6 +98,8 @@ You learn how Linux identifies storage devices with UUIDs and how to distinguish
 
 **Check question:** Why must PAM never count two partitions on the same physical drive as independent copies?
 
+**What was built:** `src/pam/storage/models.py` defines `DetectedStorage`, `RegisteredStorage`, and `StorageType`. Each space carries two separate identities: `storage_id` (from filesystem UUID, so it survives mount-path changes) and `physical_device_id` (the backing disk, used for independence). `src/pam/storage/discovery.py` provides a `DeviceResolver` protocol with `SysfsDeviceResolver` (reads `/proc/self/mountinfo` and `lsblk`, no root needed) and `StaticDeviceResolver` for injected topologies. `src/pam/storage/local.py` adds `LocalStorageDiscovery` (finds mount points, rejects pseudo-filesystems and plain directories), `StorageRegistry` (persists registration, selection, verification, availability; re-registering after a remount keeps the same id), and the independence helpers `independent_device_keys` and `count_independent_verified`, which count only verified, available spaces and collapse same-disk partitions to one key. Two real bugs were found and fixed while testing against this machine: the resolver missed btrfs subvolume mounts such as `/`, and it reported the autofs parent for `/mnt/d` instead of the filesystem mounted there. 76 tests pass; the target script now prints real device resolution and the independence count.
+
 ## Step 3: Content hashing and logical media identity
 You learn how SHA-256 hashing creates a stable identifier for file content, enabling duplicate detection and integrity verification throughout the system.
 

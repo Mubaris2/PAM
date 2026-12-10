@@ -81,6 +81,58 @@ echo "install exit: $?"
 ./venv/bin/python -c "import PySide6, PIL, cryptography, sqlite3; print('imports OK')" 2>&1 | tail -3
 QT_QPA_PLATFORM=offscreen ./venv/bin/python -c 'from PySide6.QtWidgets import QApplication; a=QApplication([]); print("PySide6 starts on target")' 2>&1 | tail -3
 
+section "STORAGE_IDENTITY"
+# The claims in tests/TARGET_REPORT.md that need REAL block devices.
+./venv/bin/python - <<'PY' 2>&1 | tee "$REPORT_DIR/storage.txt"
+import os
+from pathlib import Path
+from pam.storage import LocalStorageDiscovery, SysfsDeviceResolver, StorageType
+from pam.storage import count_independent_verified
+from pam.storage.models import RegisteredStorage
+
+print("== real device resolution ==")
+resolver = SysfsDeviceResolver()
+seen = {}
+for target in ("/", "/home", "/var/tmp", "/boot"):
+    info = resolver.resolve(target)
+    if info is None:
+        print(f"{target:10} -> not backed by a block device")
+        continue
+    print(f"{target:10} -> device={info.device_path:16} physical={info.physical_device_id:12} "
+          f"uuid={info.filesystem_uuid} fs={info.filesystem_type}")
+    seen.setdefault(info.physical_device_id, []).append(target)
+
+print()
+print("== partitions sharing a physical device ==")
+for physical_id, targets in seen.items():
+    if len(targets) > 1:
+        print(f"  {physical_id} hosts {len(targets)} mounted paths: {targets}")
+        print("  -> these must NOT count as independent copies")
+
+print()
+print("== discovery results ==")
+for space in LocalStorageDiscovery().discover():
+    print(f"  {space.display_name[:30]:32} id={space.storage_id[:36]:38} "
+          f"physical={space.physical_device_id} mount={space.mount_path}")
+
+print()
+print("== independence rule against this machine's real layout ==")
+spaces = []
+for physical_id, targets in seen.items():
+    for i, target in enumerate(targets):
+        spaces.append(RegisteredStorage(
+            storage_id=f"fs:{physical_id}:{i}", display_name=target,
+            storage_type=StorageType.LOCAL, physical_device_id=physical_id,
+            mount_path=target, is_available=True, is_selected=True, is_verified=True,
+        ))
+print(f"  mounted paths backed by block devices: {len(spaces)}")
+print(f"  distinct physical devices:             {len({s.physical_device_id for s in spaces})}")
+print(f"  independent verified copies:            {count_independent_verified(spaces)}")
+print("  EXPECTED: if the machine has >=2 real disks, copies == devices.")
+print("            if only 1 real disk, copies == 1 and the two-copy")
+print("            deletion rule CANNOT be satisfied here.")
+PY
+
 section "TESTS"
 ./venv/bin/python -m pip install -q pytest
 ./venv/bin/pytest tests/ -q --junitxml="$REPORT_DIR/junit.xml" 2>&1 | tail -15

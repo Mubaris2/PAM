@@ -24,7 +24,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: `python -m pip install -e .` succeeds, database migrations create all tables, application can initialize config in XDG-compliant paths, and logging writes to configured location.
   - Tag: [builder]
 
-- [ ] Step 2: Storage space registration and identity
+- [x] Step 2: Storage space registration and identity
   - Files: `src/pam/storage/__init__.py`, `src/pam/storage/local.py`, `src/pam/storage/models.py`, `src/pam/storage/discovery.py`
   - Do: Implement storage space discovery using filesystem UUID and device identification. Distinguish physical devices from partitions. Register storage spaces with stable identity across mount path changes. Track capacity, availability, and selection state. Provide interface to list detected storage and add or skip registration. Never automatically format disks.
   - Done when: Can detect available storage devices, register them with stable UUIDs, distinguish partitions on same physical disk, and persist registration state to database.

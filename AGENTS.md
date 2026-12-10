@@ -2,38 +2,27 @@
 Desktop application for preserving and organizing personal photo/video archives with strong safety guarantees.
 
 ## Stack
-- **Python 3.10+**: Mature ecosystem, good libraries for media/database/threading
-- **PySide6**: Qt6 bindings for native desktop UI
-- **SQLite**: Embedded database for metadata/state tracking
-- **ExifTool**: Industry-standard metadata extraction
-- **FFprobe**: Video metadata and frame extraction
-- **Pillow**: Image processing and thumbnail generation
-- **rclone**: Multi-provider cloud storage adapter
-- **SHA-256**: Content hashing for integrity verification
+- **Python 3.10+ / PySide6**: Qt6 desktop UI, mature ecosystem for media/DB/threading
+- **SQLite**: embedded database for metadata and state
+- **ExifTool / FFprobe**: image and video metadata extraction (external tools)
+- **Pillow**: image processing and thumbnails
+- **rclone**: multi-provider cloud adapter
+- **SHA-256**: content hashing for integrity verification
 
 ## Structure
-- `src/pam/db/`: Database schema, migrations, models
-- `src/pam/config.py`: XDG paths and persisted settings
-- `src/pam/logging_config.py`: Rotating structured logging setup
-- `src/pam/storage/`: Local and cloud storage discovery, registration, device identity
-- `src/pam/media/`: Content hashing, logical media records, duplicate detection
-- `src/pam/replication/`: Copy operations, verification, replica state machine
-- `src/pam/metadata/`: Base extraction + user overrides, extractor registry
-- `src/pam/tags/`: Tag system, Boolean filtering, temporary groups
-- `src/pam/search/`: Quick search and advanced queries
-- `src/pam/ingestion/`: Directory and optical media workflows
-- `src/pam/deletion/`: Eligibility calculation, safe deletion workflow
-- `src/pam/jobs/`: Persistent jobs, priorities, checkpointing, crash recovery
-- `src/pam/catalogue/`: Export generation, portable encrypted catalogues
-- `src/pam/thumbnails/`: Lazy thumbnail generation with caching
-- `src/pam/ui/`: PySide6 interface with six sections
-- `tests/`: Integration tests covering full workflows
+- `src/pam/`: `config.py` (XDG paths/settings), `logging_config.py` (rotating logs)
+- `src/pam/db/`: Schema, numbered migrations, `Database` wrapper (WAL + FKs on)
+- `src/pam/storage/`: Discovery, registration, device identity. `discovery.py` = injectable `DeviceResolver` (sysfs/mountinfo); `local.py` = registry + `count_independent_verified()`
+- `src/pam/media/` content hashing + logical media; `src/pam/replication/` copy/verify + replica state machine
+- `src/pam/metadata/` base+override metadata, extractor registry; `src/pam/tags/` tags, Boolean filters, groups
+- `src/pam/search/`, `src/pam/ingestion/`, `src/pam/deletion/`, `src/pam/jobs/` (priorities, checkpoints, crash recovery)
+- `src/pam/catalogue/`, `src/pam/thumbnails/`, `src/pam/ui/` (PySide6, six sections)
+- `tests/`: pytest suite; `tests/target_validate.sh` runs on real Mint hardware
 
 ## Commands
 - **Setup**: `python -m venv venv && ./venv/bin/python -m pip install -e .`
 - **Run**: `./venv/bin/python -m pam`
-- **Test**: `./venv/bin/pytest tests/`
-- **Migrate**: `./venv/bin/python -m pam.db.migrate`
+- **Test**: `./venv/bin/pytest tests/`  ·  **Migrate**: `./venv/bin/python -m pam.db.migrate`
 
 ## Workflow
 - **Planner** writes PLAN.md outlining implementation steps.
@@ -43,14 +32,13 @@ Desktop application for preserving and organizing personal photo/video archives 
 - Target platform is Linux Mint with ext4; develop on Arch but test regularly on Mint.
 
 ## Project notes
-- **Safety first**: Never delete source before two verified independent replicas exist. Partitions on same disk don't count as independent.
-- **UTC internally, IST display**: Store all timestamps in UTC, convert to IST only for user display.
-- **Conservative recovery**: After crash, verify filesystem state before resuming. Never assume interrupted operations completed.
-- **Separate logical from physical**: One logical media item can have multiple physical replicas. Track them independently.
-- **Base + override metadata**: Preserve original extracted metadata when user makes corrections.
-- **Worker limit**: Default to ~70% of CPU threads for concurrency; this may need per-operation tuning.
-- **Modular extractors**: ExifTool and FFprobe are external tools. Check availability, never auto-install.
-- **Portable catalogue is v1**: Not deferred. Must have encrypted package with 128px WebP thumbnails.
-- **XDG directories**: Use `~/.local/share/pam/` for data, `~/.config/pam/` for config, `~/.cache/pam/` for thumbnails.
-- **Cloud is optional**: All local workflows must function without cloud providers configured.
-- **Job priorities matter**: Critical = recovery, High = ingestion/replication/deletion, Normal = metadata/catalogue, Low = thumbnails/indexing.
+- **Safety first**: never delete a source before two verified independent replicas exist; same-disk partitions never count as independent. Use `count_independent_verified()`.
+- **Two identities per space**: `storage_id` (filesystem UUID) survives remounts; `physical_device_id` drives independence. Never mix them.
+- **Resolve mounts via mountinfo**: btrfs subvolumes and autofs need `/proc/self/mountinfo`, not `lsblk` mountpoints.
+- **Conservative recovery**: after a crash verify filesystem state before resuming; never assume an interrupted operation finished.
+- **Separate logical from physical**: one logical media item, many physical replicas. **Base + override metadata**: preserve original extracted values when users correct fields.
+- **UTC internally, IST display**: convert only for display. **Worker limit**: ~70% of CPU threads by default; may need per-operation tuning.
+- **Modular extractors**: ExifTool/FFprobe are external. Check availability, never auto-install. **Portable catalogue is v1**: encrypted, 128px WebP thumbnails.
+- **XDG dirs**: `~/.local/share/pam/` data, `~/.config/pam/` config, `~/.cache/pam/` cache. **Cloud is optional**: local workflows must work with no cloud configured.
+- **Job priorities**: Critical recovery, High ingest/replicate/delete, Normal metadata/catalogue, Low thumbnails/indexing.
+- **Never format or wipe**: discovery never formats, mounts, or writes to a disk.
