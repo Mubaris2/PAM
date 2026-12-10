@@ -133,6 +133,73 @@ print("            if only 1 real disk, copies == 1 and the two-copy")
 print("            deletion rule CANNOT be satisfied here.")
 PY
 
+section "MEDIA_IDENTITY"
+./venv/bin/python - <<'PY' 2>&1 | tee "$REPORT_DIR/media.txt"
+import hashlib, os, tempfile, time
+from pathlib import Path
+from pam.media import MediaService, hash_file, unique_filename
+from pam.db.schema import Database
+
+root = Path(tempfile.mkdtemp())
+(root / "src1").mkdir(); (root / "src2").mkdir()
+(root / "src1" / "beach.jpg").write_bytes(b"PHOTO-CONTENT" * 100)
+(root / "src2" / "beach backup.jpg").write_bytes(b"PHOTO-CONTENT" * 100)
+(root / "src2" / "clip.mp4").write_bytes(b"VIDEO" * 100)
+(root / "src1" / "notes.txt").write_bytes(b"text")
+
+db = Database(root / "p.db")
+db.migrate()
+svc = MediaService(db.connect())
+
+print("== hashing on the target filesystem ==")
+for f in sorted(root.rglob("*")):
+    if f.is_file() and f.suffix in (".jpg", ".mp4", ".txt"):
+        r = hash_file(f)
+        print(f"  {f.name:20} {r.size_bytes:>7} bytes  {r.content_hash[:16]}...")
+
+digest = hash_file(root / "src1" / "beach.jpg").content_hash
+media, created = svc.register_file(root / "src1" / "beach.jpg", digest)
+print()
+print(f"duplicate 1 registered: created={created}")
+media2, created2 = svc.register_file(root / "src2" / "beach backup.jpg", digest)
+print(f"duplicate 2 registered: created={created2}  same media_id={media.media_id == media2.media_id}")
+media = media2  # the returned item carries the updated source list
+svc.register_file(root / "src2" / "clip.mp4", hash_file(root / "src2" / "clip.mp4").content_hash)
+svc.register_file(root / "src1" / "notes.txt", hash_file(root / "src1" / "notes.txt").content_hash)
+print(f"logical items: {svc.count()}  (4 files, 1 duplicate -> expect 3)")
+print("sources recorded for the duplicate item:")
+for s in svc.sources_for(media):
+    print("  -", s)
+
+print()
+print("== collision-safe naming ==")
+dest = root / "dest"; dest.mkdir()
+(dest / "beach.jpg").write_bytes(b"x")
+print("  collision 1:", svc.unique_name_for(media, dest))
+(dest / "beach (2).jpg").write_bytes(b"x")
+print("  collision 2:", svc.unique_name_for(media, dest))
+print("  media_id unchanged:", media.media_id == svc.find_by_hash(digest).media_id)
+
+print()
+print("== hashing throughput on target storage ==")
+big = root / "big.bin"
+big.write_bytes(b"q" * (100 * 1024 * 1024))
+t = time.time()
+hash_file(big)
+elapsed = time.time() - t
+print(f"  100MB hashed in {elapsed:.2f}s = {100 / elapsed:.0f} MB/s")
+big.unlink()
+
+print()
+print("== checksum cross-check against sha256sum ==")
+target = root / "src1" / "beach.jpg"
+ours = hash_file(target).content_hash
+theirs = os.popen(f"sha256sum {target}").read().split()[0]
+print(f"  pam:      {ours}")
+print(f"  sha256sum:{theirs}")
+print("  MATCH" if ours == theirs else "  MISMATCH (BUG)")
+PY
+
 section "TESTS"
 ./venv/bin/python -m pip install -q pytest
 ./venv/bin/pytest tests/ -q --junitxml="$REPORT_DIR/junit.xml" 2>&1 | tail -15

@@ -30,7 +30,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can detect available storage devices, register them with stable UUIDs, distinguish partitions on same physical disk, and persist registration state to database.
   - Tag: [builder]
 
-- [ ] Step 3: Content hashing and logical media identity
+- [x] Step 3: Content hashing and logical media identity
   - Files: `src/pam/media/__init__.py`, `src/pam/media/hasher.py`, `src/pam/media/models.py`, `src/pam/media/repository.py`
   - Do: Implement SHA-256 content hashing with progress tracking. Create logical media item records with stable media IDs. Detect duplicate content and treat as one logical item. Store original source reference. Handle filename collisions with numeric suffixes while preserving media ID stability.
   - Done when: Can hash a file to get SHA-256 checksum, create logical media record, detect when same content hash exists, and generate collision-safe filenames.

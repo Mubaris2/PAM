@@ -107,6 +107,8 @@ You learn how SHA-256 hashing creates a stable identifier for file content, enab
 
 **Check question:** What would go wrong if PAM used filenames instead of content hashes as the primary identifier?
 
+**What was built:** `src/pam/media/hasher.py` hashes files in 1 MB chunks with SHA-256, reporting `(bytes_read, total)` to an optional progress callback and honouring a `should_cancel` callback between chunks. `hashes_match()` returns False when either hash is missing, so an unknown hash can never pass as verification evidence. `src/pam/media/models.py` defines `MediaType` (image/video/unsupported) with extension-based classification, and `MediaRepository`, where the database's `content_hash` UNIQUE constraint enforces one logical item per distinct content. `get_or_create()` returns the existing item for a known hash and records the new path as an additional source, so duplicates become one logical item with several sources. `src/pam/media/filenames.py` produces collision-safe names using a numeric suffix (`photo.jpg` → `photo (2).jpg`) while the media id stays unchanged, and `src/pam/media/repository.py` provides `MediaService` and `new_media_id()`. Two bugs were caught by tests: `add_source_reference` read a stale row, and `get_or_create` returned a stale object after adding a source. 123 tests pass; the target script now cross-checks PAM's SHA-256 against `sha256sum` and measures throughput on the target filesystem.
+
 ## Step 4: Physical replica tracking and verification
 You learn the replica state machine that tracks the journey from "planned" to "verified" and how only verified replicas count toward safety guarantees.
 
