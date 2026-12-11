@@ -6,7 +6,11 @@ import uuid
 from pathlib import Path
 
 from pam.media.filenames import unique_filename
-from pam.media.models import LogicalMedia, MediaRepository, MediaType
+from pam.media.models import (
+    LogicalMedia,
+    MediaRepository,
+    classify_media,
+)
 
 
 def new_media_id() -> str:
@@ -52,7 +56,9 @@ class MediaService:
             content_hash=content_hash,
             original_filename=filename,
             original_source_path=str(file_path),
-            media_type=MediaType.UNSUPPORTED,
+            # Classify from the filename. Passing UNSUPPORTED here would
+            # make a real image land in the unsupported archive folder.
+            media_type=classify_media(filename),
             size_bytes=size_bytes,
         )
         if not created:

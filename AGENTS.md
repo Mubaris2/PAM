@@ -13,7 +13,7 @@ Desktop application for preserving and organizing personal photo/video archives 
 - `src/pam/`: `config.py` (XDG paths/settings), `logging_config.py` (rotating logs)
 - `src/pam/db/`: Schema, numbered migrations, `Database` wrapper (WAL + FKs on)
 - `src/pam/storage/`: Discovery, registration, device identity. `discovery.py` = injectable `DeviceResolver` (sysfs/mountinfo); `local.py` = registry + `count_independent_verified()`
-- `src/pam/media/` content hashing + logical media (`hasher.py`, `models.py`, `filenames.py`, `repository.py`); `src/pam/replication/` replica state machine (`state_machine.py`), `Replica`/`VerificationResult` (`models.py`), re-hash check (`verifier.py`), persistence + `IndependenceCounter` (`repository.py`)
+- `src/pam/media/` content hashing + logical media (`hasher.py`, `models.py`, `filenames.py`, `repository.py`); `src/pam/replication/` replica state machine (`state_machine.py`), `Replica`/`VerificationResult` (`models.py`), re-hash check (`verifier.py`), persistence + `IndependenceCounter` (`repository.py`), atomic copy (`copier.py`) + local replication to selected spaces (`local.py`)
 - `src/pam/metadata/` extractor registry (`registry.py`), `models.py` (field typing + datetime normalisation), `store.py` (base layer in `media_metadata`), `overrides.py` (user layer in `metadata_overrides`), `merge.py` (`MetadataMerger` effective view), `extractors/{exiftool,ffprobe}.py`; `src/pam/tags/` tags, Boolean filters, groups
 - `src/pam/search/`, `src/pam/deletion/`
 - `src/pam/ingestion/` review-before-commit workflow: `models.py` (InclusionState), `discovery.py` (read-only walk + removable device by UUID), `workflow.py` (decisions + ingestion jobs)
@@ -43,6 +43,7 @@ Desktop application for preserving and organizing personal photo/video archives 
 - **Ingestion is review-before-commit**: discovery is read-only, states are accept/skip/pending, and jobs are created only for accepted items. Re-discovery never overwrites an earlier decision. Skipped items are never deletion candidates.
 - **Hash safely**: `hashes_match()` is False when either hash is missing; an unknown hash is never verification evidence.
 - **Replica states**: only `verified` counts; `copied_unverified` means copied but not re-hashed yet. Illegal transitions raise `InvalidTransition`; transitions read the stored row, never a stale object.
+- **Copies are atomic**: bytes go to `<name>.pam-partial`, get `fsync`ed, and only then get renamed into place. An interrupted copy can never look finished, and an existing destination is never overwritten (the filename is made unique instead).
 - **Base + override metadata**: preserve original extracted values when users correct fields.
 - **UTC internally, IST display**: convert only for display. **Worker limit**: ~70% of CPU threads by default; may need per-operation tuning.
 - **Modular extractors**: ExifTool/FFprobe are external. Check availability, never auto-install. **Portable catalogue is v1**: encrypted, 128px WebP thumbnails.

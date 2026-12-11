@@ -72,7 +72,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can select directory, discover photo and video files, extract metadata for review, set per-item inclusion states, apply bulk decisions, and create ingestion jobs only for accepted items.
   - Tag: [builder]
 
-- [ ] Step 10: Local replication to selected storage spaces
+- [x] Step 10: Local replication to selected storage spaces
   - Files: `src/pam/replication/local.py`, `src/pam/replication/copier.py`
   - Do: Implement local file replication to all selected storage spaces. Copy accepted ingestion items to each registered and selected local storage. Create replica records in planned state before copy, transition to copying during operation, to copied-unverified after successful copy. Verify each replica by re-hashing. Transition to verified only after hash match. Track copy failures and mark replicas failed on error.
   - Done when: Can replicate a media file to two registered local storage spaces, verify both copies, and correctly track replica state through the full lifecycle.

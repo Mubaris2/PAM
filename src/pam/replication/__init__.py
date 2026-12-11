@@ -1,5 +1,18 @@
 """Physical replica tracking, verification, and independence counting."""
 
+from pam.replication.copier import (
+    CopyError,
+    CopyResult,
+    clean_partial_files,
+    copy_file,
+    is_partial,
+    partial_path_for,
+)
+from pam.replication.local import (
+    BatchOutcome,
+    LocalReplicator,
+    ReplicationOutcome,
+)
 from pam.replication.models import Replica, StorageSpaceRef, VerificationResult
 from pam.replication.repository import IndependenceCounter, ReplicaRepository
 from pam.replication.state_machine import (
@@ -22,17 +35,26 @@ __all__ = [
     "RECOVERABLE_STATES",
     "TERMINAL_STATES",
     "TRANSITIONS",
+    "BatchOutcome",
+    "CopyError",
+    "CopyResult",
     "IndependenceCounter",
     "InvalidTransition",
+    "LocalReplicator",
     "Replica",
     "ReplicaRepository",
     "ReplicaState",
     "ReplicaVerifier",
+    "ReplicationOutcome",
     "StorageSpaceRef",
     "VerificationResult",
     "assert_transition",
     "can_transition",
+    "clean_partial_files",
+    "copy_file",
     "describe_transitions",
     "is_countable",
     "is_healthy",
+    "is_partial",
+    "partial_path_for",
 ]

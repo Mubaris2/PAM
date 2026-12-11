@@ -1065,6 +1065,146 @@ print("INGESTION RESULT: PASS")
 PY
 rc_ingestion=${PIPESTATUS[0]}
 
+section "REPLICATION"
+# Local replication to registered storage spaces, with the full replica
+# lifecycle: planned -> copying -> copied_unverified -> verified.
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/replication.txt"
+import hashlib, os, sys
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.media import LogicalMedia, MediaService, hash_file
+from pam.replication import IndependenceCounter, LocalReplicator, ReplicaRepository, ReplicaState
+from pam.storage.local import StorageRegistry, default_pam_root
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+registry = StorageRegistry(conn)
+replicas = ReplicaRepository(conn)
+replicator = LocalReplicator(conn, registry=registry, repository=replicas)
+
+problems = []
+
+def register(storage_id, mount, device):
+    conn.execute(
+        "INSERT INTO storage_spaces (storage_id, display_name, storage_type, "
+        "physical_device_id, mount_path, is_available, is_selected, is_verified) "
+        "VALUES (?,?,?,?,?,1,1,1)",
+        (storage_id, storage_id, "local", device, mount),
+    )
+    conn.commit()
+
+S1 = os.path.join(disk1, "space1")
+S2 = os.path.join(disk2, "space2")
+for d in (S1, S2):
+    os.makedirs(d, exist_ok=True)
+register("fs:target-space-1", S1, "target-disk-a")
+register("fs:target-space-2", S2, "target-disk-b")
+
+# Earlier sections register their own spaces and select them. This section
+# tests replication to exactly two spaces, so only these two are selected.
+conn.execute("UPDATE storage_spaces SET is_selected = 0")
+conn.execute(
+    "UPDATE storage_spaces SET is_selected = 1 "
+    "WHERE storage_id IN ('fs:target-space-1', 'fs:target-space-2')"
+)
+conn.commit()
+
+# Make a media item with real content.
+media_dir = os.path.join(source, "replicate")
+os.makedirs(media_dir, exist_ok=True)
+image = os.path.join(media_dir, "replicate.jpg")
+# Unique content, so this item is distinct from every other section's media.
+content = os.urandom(64 * 1024) + b"step10-replication"
+with open(image, "wb") as f:
+    f.write(content)
+digest = hashlib.sha256(content).hexdigest()
+
+media, created = MediaService(conn).register_file(image, digest)
+print("media: %s created=%s" % (media.media_id, created))
+
+print("\n== replicate to every selected space ==")
+batch = replicator.replicate(media, source_path=image)
+for o in batch.outcomes:
+    print("  %s -> %s" % (o.storage_id, o.state.value))
+
+if len(batch.outcomes) != 2:
+    problems.append("expected one outcome per selected space, got %d" % len(batch.outcomes))
+if not batch.all_verified:
+    problems.append("not every selected space ended up verified")
+if batch.failed_count:
+    problems.append("%d space(s) failed to be copied" % batch.failed_count)
+
+# Every replica must have passed through the whole lifecycle and ended verified.
+rows = conn.execute(
+    "SELECT storage_id, replica_path, state, verified_hash FROM replicas "
+    "WHERE media_id = ?",
+    (media.media_id,),
+).fetchall()
+print("\nreplica records: %d" % len(rows))
+for r in rows:
+    print("  %s %s verified_hash=%s" % (r["storage_id"], r["state"], (r["verified_hash"] or "-")[:16]))
+if len(rows) != 2:
+    problems.append("expected two replica records")
+for r in rows:
+    if r["state"] != "verified":
+        problems.append("replica %s is not verified" % r["storage_id"])
+    if (r["verified_hash"] or "").lower() != digest.lower():
+        problems.append("replica %s has no verified hash" % r["storage_id"])
+
+# The copies must really exist on the real filesystems.
+for r in rows:
+    if not os.path.exists(r["replica_path"]):
+        problems.append("the replica file for %s is not on disk" % r["storage_id"])
+    else:
+        h = hashlib.sha256()
+        with open(r["replica_path"], "rb") as f:
+            while True:
+                b = f.read(1 << 20)
+                if not b:
+                    break
+                h.update(b)
+        if h.hexdigest() != digest:
+            problems.append("the copy in %s does not match the source hash" % r["storage_id"])
+
+# Copies must live under the archive root of their space.
+for space_id, mount in (("fs:target-space-1", S1), ("fs:target-space-2", S2)):
+    root = str(default_pam_root(registry.get(space_id)))
+    if not os.path.isdir(root):
+        problems.append("the archive root for %s was not created" % space_id)
+
+# No half-written copies may be left behind.
+leftovers = []
+for mount in (S1, S2):
+    for dirpath, _dirs, files in os.walk(mount):
+        leftovers += [os.path.join(dirpath, n) for n in files if n.endswith(".pam-partial")]
+print("leftover partial copies:", leftovers)
+if leftovers:
+    problems.append("partial copies were left behind")
+
+print("\n== the two-independent-copies rule ==")
+counter = IndependenceCounter(conn)
+count = counter.independent_verified_count(media.media_id)
+print("independent verified copies:", count)
+if count != 2:
+    problems.append("two spaces on two disks did not satisfy the two-copy rule")
+
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("REPLICATION RESULT: FAIL")
+    sys.exit(1)
+print("REPLICATION RESULT: PASS")
+PY
+rc_replication=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -1073,7 +1213,8 @@ echo "overrides exit: $rc_overrides"
 echo "jobs exit: $rc_jobs"
 echo "recovery exit: $rc_recovery"
 echo "ingestion exit: $rc_ingestion"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ]; then
+echo "replication exit: $rc_replication"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"
