@@ -459,15 +459,123 @@ print("REPLICA STATE RESULT: PASS")
 PY
 rc_replica=${PIPESTATUS[0]}
 
+section "METADATA"
+# Real extraction on the target filesystem: report which tools exist, extract
+# from an image and a video, and prove the base layer is stored.
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" <<'PY' 2>&1 | tee "$REPORT_DIR/metadata.txt"
+import os, subprocess, sys
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.media import MediaService, hash_file
+from pam.media.models import MediaType
+from pam.metadata import ExtractorRegistry, MetadataStore, normalise_datetime
+
+source, disk1 = sys.argv[1], sys.argv[2]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+store = MetadataStore(conn)
+registry = ExtractorRegistry()
+
+problems = []
+
+print("-- extractor availability --")
+for info in registry.report().entries:
+    state = "OK" if info.available else "MISSING"
+    print(f"{info.name:10s} {state:8s} {info.version or info.detail or ''}")
+
+for name in registry.missing():
+    print(f"note: {name} is not installed on this machine; "
+          f"its branches are reported as unavailable rather than fatal")
+
+# A real image from the host, or a synthetic one.
+image = None
+for name in sorted(os.listdir(source)):
+    if os.path.splitext(name)[1].lower() in (".jpg", ".jpeg", ".png", ".tif"):
+        image = os.path.join(source, name)
+        break
+if image is None:
+    image = os.path.join(source, "synthetic.jpg")
+    with open(image, "wb") as f:
+        f.write(os.urandom(2048))
+
+digest = hash_file(image).content_hash
+media, _ = MediaService(conn).register_file(image, digest)
+print(f"image: {os.path.basename(image)} ({media.media_id})")
+
+results = registry.extract(image, media_type=MediaType.IMAGE)
+for result in results:
+    summary = f"{result.field_count} fields" if result.is_ok else f"- {result.detail}"
+    print(f"exiftool on image: {result.status.value} ({summary})")
+    if result.status.value == "failed":
+        problems.append(f"exiftool failed on a real image: {result.detail}")
+    written = store.store_result(media.media_id, result)
+    print(f"stored {written} base fields from {result.extractor}")
+
+stored = store.count(media.media_id)
+print(f"base metadata fields stored: {stored}")
+if not registry.info("exiftool").available:
+    if stored != 0:
+        problems.append("fields stored although exiftool is unavailable")
+    else:
+        print("unavailable extractor stored nothing: OK")
+
+# A real video: make one with ffmpeg when the target has it.
+video = os.path.join(disk1, "target_sample.mp4")
+made = subprocess.run(
+    ["ffmpeg", "-v", "quiet", "-y", "-f", "lavfi",
+     "-i", "testsrc=duration=1:size=160x120:rate=5",
+     "-c:v", "libx264", "-pix_fmt", "yuv420p", video],
+    capture_output=True, check=False,
+)
+if made.returncode == 0 and os.path.exists(video):
+    vdigest = hash_file(video).content_hash
+    vmedia, _ = MediaService(conn).register_file(video, vdigest)
+    print(f"video: target_sample.mp4 ({vmedia.media_id})")
+    vresults = registry.extract(video, media_type=MediaType.VIDEO)
+    for result in vresults:
+        summary = f"{result.field_count} fields" if result.is_ok else f"- {result.detail}"
+        print(f"ffprobe on video: {result.status.value} ({summary})")
+        if not result.is_ok:
+            if registry.info("ffprobe").available:
+                problems.append(f"ffprobe failed on a real video: {result.detail}")
+            continue
+        store.store_result(vmedia.media_id, result)
+
+    values = store.as_dict(vmedia.media_id)
+    for key in ("codec", "width", "height", "duration_seconds"):
+        if key not in values:
+            problems.append(f"ffprobe did not produce {key}")
+        else:
+            print(f"ffprobe {key} = {values[key]}")
+    if float(values.get("duration_seconds", 0) or 0) <= 0:
+        problems.append("video duration was not reported as a positive number")
+else:
+    print("note: ffmpeg is not installed; video extraction not exercised here")
+
+print("datetime normalisation check:",
+      normalise_datetime("2024:05:01 12:30:00"))
+
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("METADATA RESULT: FAIL")
+    sys.exit(1)
+print("METADATA RESULT: PASS")
+PY
+rc_metadata=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ]; then
-  echo "TARGET VALIDATION: PASS (details above)"
-else
-  echo "TARGET VALIDATION: FAIL (details above)"
-fi
-if [ "$rc" -eq 0 ]; then
+echo "metadata exit: $rc_metadata"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

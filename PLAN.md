@@ -42,7 +42,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can create replica records, transition through states safely, verify a copied file matches its hash, mark replicas missing when storage unavailable, and correctly calculate two independent verified copies.
   - Tag: [builder]
 
-- [ ] Step 5: Metadata extraction with ExifTool and FFprobe
+- [x] Step 5: Metadata extraction with ExifTool and FFprobe
   - Files: `src/pam/metadata/__init__.py`, `src/pam/metadata/extractors/__init__.py`, `src/pam/metadata/extractors/exiftool.py`, `src/pam/metadata/extractors/ffprobe.py`, `src/pam/metadata/models.py`, `src/pam/metadata/registry.py`
   - Do: Create modular extractor registry. Implement ExifTool wrapper for image metadata extraction including EXIF, IPTC, XMP. Implement FFprobe wrapper for video metadata including duration, codec, resolution, creation time. Store extracted metadata as base layer. Check extractor availability and report when missing. Allow enabling and disabling extractors.
   - Done when: Can extract metadata from JPEG and MP4 files, store base metadata in database, detect when ExifTool or FFprobe is unavailable, and re-extract metadata on demand.

@@ -14,7 +14,7 @@ Desktop application for preserving and organizing personal photo/video archives 
 - `src/pam/db/`: Schema, numbered migrations, `Database` wrapper (WAL + FKs on)
 - `src/pam/storage/`: Discovery, registration, device identity. `discovery.py` = injectable `DeviceResolver` (sysfs/mountinfo); `local.py` = registry + `count_independent_verified()`
 - `src/pam/media/` content hashing + logical media (`hasher.py`, `models.py`, `filenames.py`, `repository.py`); `src/pam/replication/` replica state machine (`state_machine.py`), `Replica`/`VerificationResult` (`models.py`), re-hash check (`verifier.py`), persistence + `IndependenceCounter` (`repository.py`)
-- `src/pam/metadata/` base+override metadata, extractor registry; `src/pam/tags/` tags, Boolean filters, groups
+- `src/pam/metadata/` extractor registry (`registry.py`), `models.py` (field typing + datetime normalisation), `store.py` (base layer in `media_metadata`), `extractors/{exiftool,ffprobe}.py`; `src/pam/tags/` tags, Boolean filters, groups
 - `src/pam/search/`, `src/pam/ingestion/`, `src/pam/deletion/`, `src/pam/jobs/` (priorities, checkpoints, crash recovery)
 - `src/pam/catalogue/`, `src/pam/thumbnails/`, `src/pam/ui/` (PySide6, six sections)
 - `tests/`: pytest suite; `tests/target_validate.sh` runs on real Mint hardware
@@ -42,6 +42,7 @@ Desktop application for preserving and organizing personal photo/video archives 
 - **Base + override metadata**: preserve original extracted values when users correct fields.
 - **UTC internally, IST display**: convert only for display. **Worker limit**: ~70% of CPU threads by default; may need per-operation tuning.
 - **Modular extractors**: ExifTool/FFprobe are external. Check availability, never auto-install. **Portable catalogue is v1**: encrypted, 128px WebP thumbnails.
+- **Extractor failures are data, not exceptions**: an unavailable tool returns status `unavailable` and stores nothing, so previously extracted base values survive. `normalise_datetime()` never invents a timestamp it cannot parse.
 - **XDG dirs**: `~/.local/share/pam/` data, `~/.config/pam/` config, `~/.cache/pam/` cache. **Cloud is optional**: local workflows must work with no cloud configured.
 - **Job priorities**: Critical recovery, High ingest/replicate/delete, Normal metadata/catalogue, Low thumbnails/indexing.
 - **Never format or wipe**: discovery never formats, mounts, or writes to a disk.
