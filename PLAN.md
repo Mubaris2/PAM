@@ -66,7 +66,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: After simulated crash during copy operation, restart correctly reconciles state, resumes safe operations, marks unsafe operations for review, and does not claim false success.
   - Tag: [builder]
 
-- [ ] Step 9: Directory and removable media ingestion workflow
+- [x] Step 9: Directory and removable media ingestion workflow
   - Files: `src/pam/ingestion/__init__.py`, `src/pam/ingestion/discovery.py`, `src/pam/ingestion/workflow.py`, `src/pam/ingestion/models.py`
   - Do: Implement ingestion workflow that discovers candidate media files from selected directory or removable device. Extract metadata during discovery. Present per-item inclusion states for Accept, Skip, Pending. Support bulk Accept and Skip operations. Skipped items remain at source and are never deletion candidates. Track original source path for every accepted item. Create ingestion jobs for accepted items.
   - Done when: Can select directory, discover photo and video files, extract metadata for review, set per-item inclusion states, apply bulk decisions, and create ingestion jobs only for accepted items.

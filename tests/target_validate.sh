@@ -945,6 +945,126 @@ print("RECOVERY RESULT: PASS")
 PY
 rc_recovery=${PIPESTATUS[0]}
 
+section "INGESTION"
+# The review-before-commit ingestion workflow on the real target filesystem.
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" <<'PY' 2>&1 | tee "$REPORT_DIR/ingestion.txt"
+import os, sys
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.ingestion import InclusionState, IngestionWorkflow
+from pam.jobs import JobScheduler, Priority
+
+source, disk1 = sys.argv[1], sys.argv[2]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+workflow = IngestionWorkflow(conn)
+
+problems = []
+
+# A dedicated source directory with a mix of media and non-media.
+ingest_src = os.path.join(disk1, "ingest_source")
+os.makedirs(os.path.join(ingest_src, "sub"), exist_ok=True)
+for name, content in (
+    ("photo1.jpg", b"fake jpeg one"),
+    ("photo2.jpg", b"fake jpeg two"),
+    ("clip.mp4", b"fake mp4"),
+    ("sub/photo3.jpg", b"fake jpeg three"),
+):
+    with open(os.path.join(ingest_src, name), "wb") as f:
+        f.write(content)
+with open(os.path.join(ingest_src, "notes.txt"), "wb") as f:
+    f.write(b"not media")
+
+print("== discovery ==")
+src = workflow.add_source(ingest_src)
+print("source:", src.name, "type:", src.source_type.value)
+items = workflow.discover(src, extract=True)
+print("candidates found:", len(items))
+for item in items:
+    print(f"  {item.filename:14s} {item.media_type.value:9s} {item.inclusion_state.value}")
+
+if len(items) != 4:
+    problems.append(f"expected 4 media candidates, found {len(items)}")
+if any(i.filename == "notes.txt" for i in items):
+    problems.append("a non-media file was offered as a candidate")
+if not all(i.inclusion_state is InclusionState.PENDING for i in items):
+    problems.append("a newly discovered item was not pending")
+
+print("\n== per-item decisions ==")
+workflow.skip(items[0])
+workflow.accept(items[1])
+print("after one skip and one accept:")
+for item in workflow.list_items(src.source_id):
+    print(f"  {item.filename:14s} {item.inclusion_state.value}")
+
+if workflow.find_item(src.source_id, items[0].file_path).inclusion_state is not InclusionState.SKIP:
+    problems.append("the skipped item did not stay skipped")
+
+# The skipped file must still be at its source.
+skipped_path = items[0].file_path
+if not os.path.exists(skipped_path):
+    problems.append("the skipped file was removed from its source")
+
+print("\n== bulk decisions ==")
+accepted = workflow.accept_all(src.source_id)
+print("bulk accept affected:", accepted)
+states = {i.filename: i.inclusion_state for i in workflow.list_items(src.source_id)}
+print("states now:", sorted(states.values()))
+if states["photo1.jpg"] is not InclusionState.ACCEPT:
+    problems.append("the bulk accept did not reach the previously skipped item")
+
+# The skipped item must be findable again.
+print("skipped items can be found:", len(workflow.find_skipped(src.source_id)))
+
+print("\n== commit ==")
+job_ids = workflow.commit(src.source_id)
+print("ingestion jobs created:", len(job_ids))
+scheduler = JobScheduler(conn)
+parents = scheduler.list_jobs(job_type="ingest_item_batch")
+if len(parents) != 1:
+    problems.append("no parent ingestion job was created")
+children = scheduler.list_children(parents[0].job_id) if parents else []
+print("child jobs:", len(children))
+if len(children) != len(items):
+    problems.append("a job was not created for every accepted item")
+if children and children[0].priority is not Priority.HIGH:
+    problems.append("ingestion jobs are not high priority")
+
+print("\n== ingest the accepted content ==")
+for item in workflow.list_items(src.source_id, state=InclusionState.ACCEPT):
+    media_id, created = workflow.ingest_item(item)
+    print(f"  {item.filename}: media {media_id[:14]}... created={created}")
+
+row = conn.execute("SELECT COUNT(*) AS n FROM logical_media").fetchone()
+print("logical media in the archive:", row["n"])
+if row["n"] < 1:
+    problems.append("the accepted content was not registered in the archive")
+
+# The original source path must be recorded for every accepted item.
+rows = conn.execute(
+    "SELECT original_filename, original_source_path FROM logical_media"
+).fetchall()
+for r in rows:
+    print(f"  {r['original_filename']} <- {r['original_source_path']}")
+    if not r["original_source_path"]:
+        problems.append("an accepted item has no original source path")
+
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("INGESTION RESULT: FAIL")
+    sys.exit(1)
+print("INGESTION RESULT: PASS")
+PY
+rc_ingestion=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -952,7 +1072,8 @@ echo "metadata exit: $rc_metadata"
 echo "overrides exit: $rc_overrides"
 echo "jobs exit: $rc_jobs"
 echo "recovery exit: $rc_recovery"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ]; then
+echo "ingestion exit: $rc_ingestion"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"
