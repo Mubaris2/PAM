@@ -60,7 +60,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can create parent job with child jobs, schedule by priority, execute with worker pool respecting thread limit, checkpoint progress, and query job state from database.
   - Tag: [builder]
 
-- [ ] Step 8: Safe job resumption and crash recovery
+- [x] Step 8: Safe job resumption and crash recovery
   - Files: `src/pam/jobs/recovery.py`, `src/pam/jobs/reconciliation.py`
   - Do: Implement conservative crash recovery that verifies filesystem state before resuming. On application restart, reconcile persistent job state with actual storage state. Resume only operations proven safe by checking physical file existence and verification status. Never assume in-progress copy completed. Mark interrupted destructive operations for manual review. Report reconciliation results explicitly.
   - Done when: After simulated crash during copy operation, restart correctly reconciles state, resumes safe operations, marks unsafe operations for review, and does not claim false success.

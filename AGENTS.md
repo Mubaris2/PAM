@@ -16,7 +16,7 @@ Desktop application for preserving and organizing personal photo/video archives 
 - `src/pam/media/` content hashing + logical media (`hasher.py`, `models.py`, `filenames.py`, `repository.py`); `src/pam/replication/` replica state machine (`state_machine.py`), `Replica`/`VerificationResult` (`models.py`), re-hash check (`verifier.py`), persistence + `IndependenceCounter` (`repository.py`)
 - `src/pam/metadata/` extractor registry (`registry.py`), `models.py` (field typing + datetime normalisation), `store.py` (base layer in `media_metadata`), `overrides.py` (user layer in `metadata_overrides`), `merge.py` (`MetadataMerger` effective view), `extractors/{exiftool,ffprobe}.py`; `src/pam/tags/` tags, Boolean filters, groups
 - `src/pam/search/`, `src/pam/ingestion/`, `src/pam/deletion/`
-- `src/pam/jobs/` persistent job system: `models.py` (Priority, JobState, worker limit), `checkpoint.py`, `scheduler.py` (only writer of `jobs`), `worker.py` (thread pool + `JobContext`)
+- `src/pam/jobs/` persistent job system: `models.py` (Priority, JobState, worker limit), `checkpoint.py`, `scheduler.py` (only writer of `jobs`), `worker.py` (thread pool + `JobContext`), `reconciliation.py` (`Reconciler`, checks the filesystem), `recovery.py` (`RecoveryManager`, applies decisions)
 - `src/pam/catalogue/`, `src/pam/thumbnails/`, `src/pam/ui/` (PySide6, six sections)
 - `tests/`: pytest suite; `tests/target_validate.sh` runs on real Mint hardware
 
@@ -37,6 +37,7 @@ Desktop application for preserving and organizing personal photo/video archives 
 - **Two identities per space**: `storage_id` (filesystem UUID) survives remounts; `physical_device_id` drives independence. Never mix them.
 - **Resolve mounts via mountinfo**: btrfs subvolumes and autofs need `/proc/self/mountinfo`, not `lsblk` mountpoints.
 - **Conservative recovery**: after a crash verify filesystem state before resuming; never assume an interrupted operation finished.
+- **Recovery reads the disk, not the job record**: a job's own state proves nothing. Only a content-hash match can mark work done. Destructive jobs are never replayed automatically — `needs_review` + a reason. Recovery must stay idempotent.
 - **Separate logical from physical**: one logical media item, many physical replicas. `content_hash` is UNIQUE, so duplicate content can never become two items.
 - **Hash safely**: `hashes_match()` is False when either hash is missing; an unknown hash is never verification evidence.
 - **Replica states**: only `verified` counts; `copied_unverified` means copied but not re-hashed yet. Illegal transitions raise `InvalidTransition`; transitions read the stored row, never a stale object.

@@ -811,13 +811,148 @@ print("JOBS RESULT: PASS")
 PY
 rc_jobs=${PIPESTATUS[0]}
 
+section "RECOVERY"
+# Simulate a crash during copy work, restart, and check that recovery does
+# not claim success it did not earn.
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/recovery.txt"
+import hashlib, os, sys
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.jobs import JobScheduler, JobState, Priority
+from pam.jobs.reconciliation import Reconciler, RecoveryAction
+from pam.jobs.recovery import RecoveryManager
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+scheduler = JobScheduler(conn, connection_factory=db.thread_connect)
+manager = RecoveryManager(scheduler, reconciler=Reconciler(conn))
+
+problems = []
+
+def digest(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        while True:
+            b = f.read(1 << 20)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+image = None
+for name in sorted(os.listdir(source)):
+    if os.path.splitext(name)[1].lower() in (".jpg", ".jpeg", ".png"):
+        image = os.path.join(source, name)
+        break
+if image is None:
+    image = os.path.join(source, "synthetic.jpg")
+    with open(image, "wb") as f:
+        f.write(os.urandom(4096))
+
+image_hash = digest(image)
+content = open(image, "rb").read()
+
+print("== simulate a crash during three copy jobs ==")
+
+# 1. A copy that finished before the crash.
+done = os.path.join(disk1, "recovery_done.jpg")
+with open(done, "wb") as f:
+    f.write(content)
+job_done = scheduler.create_job("copy_file", {
+    "destination": done, "expected_hash": image_hash,
+}, priority=Priority.HIGH)
+scheduler.transition(job_done.job_id, JobState.RUNNING)
+
+# 2. A copy interrupted partway through.
+partial = os.path.join(disk2, "recovery_partial.jpg")
+with open(partial, "wb") as f:
+    f.write(content[: max(1, len(content) // 3)])
+job_partial = scheduler.create_job("copy_file", {
+    "destination": partial, "expected_hash": image_hash,
+}, priority=Priority.HIGH)
+scheduler.transition(job_partial.job_id, JobState.RUNNING)
+
+# 3. A copy that never started writing.
+never = os.path.join(disk1, "recovery_never.jpg")
+job_never = scheduler.create_job("copy_file", {
+    "destination": never, "expected_hash": image_hash,
+}, priority=Priority.HIGH)
+scheduler.transition(job_never.job_id, JobState.RUNNING)
+
+# 4. An interrupted deletion: never replay automatically.
+job_delete = scheduler.create_job("delete_source", {"media_id": "media-target-1"},
+                                  priority=Priority.HIGH)
+scheduler.transition(job_delete.job_id, JobState.RUNNING)
+
+print(f"running jobs before recovery: {len(manager.interrupted_jobs())}")
+
+print("\n== recovery ==")
+outcome = manager.recover()
+print(outcome.summary())
+for job_id in outcome.changed_jobs:
+    print(f"  {job_id[:12]}... -> {scheduler.get(job_id).state.value}")
+
+# Rules the spec requires.
+if scheduler.get(job_done.job_id).state is not JobState.SUCCEEDED:
+    problems.append("the copy that completed before the crash was not confirmed")
+else:
+    print("completed copy confirmed: OK")
+
+if scheduler.get(job_partial.job_id).state is JobState.SUCCEEDED:
+    problems.append("a partial copy was marked succeeded")
+else:
+    print("partial copy was not called a success: OK")
+
+if scheduler.get(job_never.job_id).state is JobState.SUCCEEDED:
+    problems.append("an unwritten copy was marked succeeded")
+else:
+    print("never-written copy was not called a success: OK")
+
+if scheduler.get(job_delete.job_id).state is not JobState.NEEDS_REVIEW:
+    problems.append("an interrupted deletion was not marked for manual review")
+else:
+    print("interrupted deletion needs review: OK")
+
+# Nothing in the recovery may have deleted or rewritten a real file.
+for path, label in ((done, "done"), (partial, "partial"), (image, "source")):
+    if not os.path.exists(path):
+        problems.append(f"the {label} file disappeared during recovery")
+
+print("source file still present:", os.path.exists(image))
+
+# A second recovery must be a no-op, so recovery is idempotent.
+print("\n== recovery run twice (idempotence) ==")
+second = manager.recover()
+print(second.summary())
+for job_id in outcome.marked_succeeded:
+    if scheduler.get(job_id).state is not JobState.SUCCEEDED:
+        problems.append("a second recovery changed a confirmed job")
+
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("RECOVERY RESULT: FAIL")
+    sys.exit(1)
+print("RECOVERY RESULT: PASS")
+PY
+rc_recovery=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
 echo "metadata exit: $rc_metadata"
 echo "overrides exit: $rc_overrides"
 echo "jobs exit: $rc_jobs"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ]; then
+echo "recovery exit: $rc_recovery"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"
