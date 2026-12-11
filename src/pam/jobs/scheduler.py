@@ -192,14 +192,17 @@ class JobScheduler:
         """Pending jobs ordered by priority, then by age.
 
         Critical work is served first, and within one priority the job that
-        was queued longest goes first, so no job is starved.
+        was queued longest goes first, so no job is starved. ``id`` (the
+        monotonically increasing row id) is the final tiebreak rather than
+        ``job_id``, because two jobs created within the same millisecond
+        would otherwise be ordered by a random string.
         """
         rows = self.connection.execute(
-            "SELECT * FROM jobs WHERE state = ? ORDER BY created_at ASC, job_id ASC",
+            "SELECT * FROM jobs WHERE state = ? ORDER BY id ASC",
             (JobState.PENDING.value,),
         ).fetchall()
         jobs = [Job.from_row(row) for row in rows]
-        jobs.sort(key=lambda j: (j.priority.rank, j.created_at, j.job_id))
+        jobs.sort(key=lambda j: (j.priority.rank, j.created_at, j.row_id))
         return [
             ScheduledJob(job=job, priority=job.priority, sequence=index)
             for index, job in enumerate(jobs)

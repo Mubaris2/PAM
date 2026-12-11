@@ -271,6 +271,32 @@ class TestPriorityQueue:
         second = scheduler.create_job("ingest", priority=Priority.HIGH)
         assert scheduler.next_job().job_id == first.job_id
 
+    def test_same_timestamp_uses_insertion_order(
+        self, scheduler: JobScheduler
+    ) -> None:
+        """Two jobs created in the same millisecond keep their order.
+
+        ``created_at`` only has millisecond resolution, so the row id is
+        the tiebreak. Without it the order would be decided by a random
+        job id and the queue would be unpredictable.
+        """
+        first = scheduler.create_job("ingest", priority=Priority.HIGH)
+        second = scheduler.create_job("ingest", priority=Priority.HIGH)
+
+        # Force the tie that used to make this flaky.
+        scheduler.connection.execute(
+            "UPDATE jobs SET created_at = '2026-01-01T00:00:00.000Z'"
+        )
+        scheduler.connection.commit()
+
+        # The in-memory objects still hold the timestamps they were
+        # inserted with; re-read them so the assertion is about the store.
+        stored = {j.job_id: j for j in scheduler.list_jobs(state=JobState.PENDING)}
+        assert (
+            stored[first.job_id].created_at == stored[second.job_id].created_at
+        )
+        assert scheduler.next_job().job_id == first.job_id
+
     def test_running_jobs_leave_the_queue(self, scheduler: JobScheduler) -> None:
         job = scheduler.create_job("ingest")
         scheduler.transition(job.job_id, JobState.RUNNING)

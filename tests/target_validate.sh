@@ -1205,6 +1205,197 @@ print("REPLICATION RESULT: PASS")
 PY
 rc_replication=${PIPESTATUS[0]}
 
+section "DELETION"
+# Deletion eligibility on the real target filesystem: the two-verified-
+# independent-copies rule, explicit confirmation, and the tombstone.
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/deletion.txt"
+import hashlib, os, sys
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.deletion import ConfirmationRequired, DeletionStatus, DeletionWorkflow, EligibilityCalculator
+from pam.media import MediaService
+from pam.replication import LocalReplicator, ReplicaRepository
+from pam.storage.local import StorageRegistry
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+registry = StorageRegistry(conn)
+calculator = EligibilityCalculator(conn)
+workflow = DeletionWorkflow(conn, calculator=calculator)
+
+problems = []
+
+def register(storage_id, mount, device):
+    conn.execute(
+        "INSERT INTO storage_spaces (storage_id, display_name, storage_type, "
+        "physical_device_id, mount_path, is_available, is_selected, is_verified) "
+        "VALUES (?,?,?,?,?,1,1,1)",
+        (storage_id, storage_id, "local", device, mount),
+    )
+    conn.commit()
+
+# Two spaces on two DIFFERENT physical devices.
+S1 = os.path.join(disk1, "del_space1")
+S2 = os.path.join(disk2, "del_space2")
+for d in (S1, S2):
+    os.makedirs(d, exist_ok=True)
+register("fs:del-space-1", S1, "del-disk-a")
+register("fs:del-space-2", S2, "del-disk-b")
+
+# A source file with unique content.
+src_dir = os.path.join(source, "deletion")
+os.makedirs(src_dir, exist_ok=True)
+original = os.path.join(src_dir, "to_delete.jpg")
+content = os.urandom(32 * 1024) + b"step11-deletion"
+with open(original, "wb") as f:
+    f.write(content)
+digest = hashlib.sha256(content).hexdigest()
+media, _ = MediaService(conn).register_file(original, digest)
+
+print("== replicate to two independent disks ==")
+batch = LocalReplicator(conn, registry=registry).replicate(
+    media, source_path=original,
+    spaces=[registry.get("fs:del-space-1"), registry.get("fs:del-space-2")],
+)
+for o in batch.outcomes:
+    print("  %s -> %s" % (o.storage_id, o.state.value))
+if not batch.all_verified:
+    problems.append("the copies were not both verified")
+
+print("\n== eligibility ==")
+result = calculator.evaluate(media.media_id)
+print("status:", result.status.value, "count:", result.independent_verified_count)
+print("detail:", result.detail)
+if not result.is_eligible:
+    problems.append("two verified copies on two disks did not make the source eligible")
+
+candidates = [c for c in workflow.candidates() if c.media_id == media.media_id]
+print("candidates:", len(candidates))
+if len(candidates) != 1:
+    problems.append("expected exactly one deletion candidate, got %d" % len(candidates))
+if candidates and candidates[0].source_path != original:
+    problems.append("the candidate is not the original source")
+
+print("\n== the same-disk rule must reject ==")
+# A second pair of spaces on ONE physical device must not make a new item
+# eligible.
+conn.execute(
+    "INSERT INTO storage_spaces (storage_id, display_name, storage_type, "
+    "physical_device_id, mount_path, is_available, is_selected, is_verified) "
+    "VALUES ('fs:del-same-a','a','local','del-same-disk',?,1,1,1)",
+    (os.path.join(disk1, "same_a"),),
+)
+conn.execute(
+    "INSERT INTO storage_spaces (storage_id, display_name, storage_type, "
+    "physical_device_id, mount_path, is_available, is_selected, is_verified) "
+    "VALUES ('fs:del-same-b','b','local','del-same-disk',?,1,1,1)",
+    (os.path.join(disk1, "same_b"),),
+)
+conn.commit()
+same_src = os.path.join(src_dir, "same_disk.jpg")
+same_content = os.urandom(32 * 1024) + b"step11-same-disk"
+with open(same_src, "wb") as f:
+    f.write(same_content)
+same_media, _ = MediaService(conn).register_file(
+    same_src, hashlib.sha256(same_content).hexdigest()
+)
+LocalReplicator(conn, registry=registry).replicate(
+    same_media, source_path=same_src,
+    spaces=[registry.get("fs:del-same-a"), registry.get("fs:del-same-b")],
+)
+same_result = calculator.evaluate(same_media.media_id)
+print("same-disk status:", same_result.status.value, "count:", same_result.independent_verified_count)
+if same_result.is_eligible:
+    problems.append("two partitions of one disk were treated as independent copies")
+if same_result.independent_verified_count != 1:
+    problems.append("same-disk copies counted as %d independent copies"
+                    % same_result.independent_verified_count)
+
+print("\n== deletion requires confirmation ==")
+try:
+    workflow.delete(candidates=candidates, confirmed=False)
+    problems.append("deletion happened without confirmation")
+except ConfirmationRequired:
+    print("deletion refused without confirmation: OK")
+if not os.path.exists(original):
+    problems.append("the source was deleted without confirmation")
+
+# The same-disk item must never be offered as a candidate, even though a
+# deletion run is happening in this section.
+same_candidates = [
+    c for c in workflow.candidates() if c.media_id == same_media.media_id
+]
+if same_candidates:
+    problems.append("a same-disk item was offered as a deletion candidate")
+else:
+    print("the same-disk item is not a deletion candidate: OK")
+if not os.path.exists(same_src):
+    problems.append("the same-disk source was removed")
+
+print("\n== the confirmation text ==")
+text = workflow.request_confirmation(candidates)
+print(text)
+if original not in text:
+    problems.append("the confirmation text does not name the file")
+
+print("\n== confirmed deletion ==")
+outcome = workflow.delete(candidates=candidates, confirmed=True, reason="target validation")
+print(outcome.summary())
+for r in outcome.results:
+    print("  %s -> %s" % (r.source_path, r.status.value))
+
+if not outcome.succeeded:
+    problems.append("the confirmed deletion did not succeed")
+if os.path.exists(original):
+    problems.append("the source file was not deleted")
+if outcome.results[0].status is not DeletionStatus.DELETED:
+    problems.append("the deletion result did not report success")
+
+# The verified copies must still be there.
+replicas = ReplicaRepository(conn)
+for r in replicas.list_for_media(media.media_id):
+    if not os.path.exists(r["replica_path"] if isinstance(r, dict) else r.replica_path):
+        problems.append("a verified copy was removed by the source deletion")
+print("verified copies still present:", len(replicas.list_for_media(media.media_id)))
+
+print("\n== the tombstone ==")
+tombstones = workflow.tombstones(media.media_id)
+print("tombstones:", len(tombstones))
+if len(tombstones) != 1:
+    problems.append("expected exactly one tombstone, got %d" % len(tombstones))
+else:
+    t = tombstones[0]
+    print("  media: %s" % t["media_id"])
+    print("  hash:  %s" % t["content_hash"])
+    print("  file:  %s" % t["original_filename"])
+    print("  when:  %s" % t["deleted_at"])
+    print("  why:   %s" % t["reason"])
+    if t["media_id"] != media.media_id:
+        problems.append("the tombstone has the wrong media id")
+    if t["content_hash"] != digest:
+        problems.append("the tombstone has the wrong content hash")
+    if not t["deleted_at"]:
+        problems.append("the tombstone has no deletion timestamp")
+    if not t["reason"]:
+        problems.append("the tombstone has no reason")
+
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("DELETION RESULT: FAIL")
+    sys.exit(1)
+print("DELETION RESULT: PASS")
+PY
+rc_deletion=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -1214,7 +1405,8 @@ echo "jobs exit: $rc_jobs"
 echo "recovery exit: $rc_recovery"
 echo "ingestion exit: $rc_ingestion"
 echo "replication exit: $rc_replication"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ]; then
+echo "deletion exit: $rc_deletion"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

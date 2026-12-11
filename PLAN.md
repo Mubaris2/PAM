@@ -78,7 +78,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can replicate a media file to two registered local storage spaces, verify both copies, and correctly track replica state through the full lifecycle.
   - Tag: [builder]
 
-- [ ] Step 11: Deletion eligibility and source deletion workflow
+- [x] Step 11: Deletion eligibility and source deletion workflow
   - Files: `src/pam/deletion/__init__.py`, `src/pam/deletion/eligibility.py`, `src/pam/deletion/workflow.py`
   - Do: Implement deletion eligibility calculation requiring exactly two verified independent copies. Independence means separate physical disks or one local disk plus verified cloud. Never count partitions on same disk as independent. Never count unverified or unavailable replicas. After ingestion and replication complete, present deletion candidates separately for explicit user confirmation. Execute deletion only after confirmation. Skipped ingestion items never become candidates. Create minimal tombstone record on deletion with media ID, deletion timestamp, and reason.
   - Done when: Can calculate eligibility correctly rejecting same-disk partitions and unverified copies, present candidate list after successful replication, delete source only after user confirmation, and create tombstone record.

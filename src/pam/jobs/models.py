@@ -223,6 +223,10 @@ class Job:
     priority: Priority = Priority.NORMAL
     state: JobState = JobState.PENDING
     parent_job_id: str | None = None
+    #: The monotonically increasing row id. Used as the final tiebreak when
+    #: ordering jobs, because ``created_at`` only has millisecond resolution
+    #: and two jobs can share a timestamp.
+    row_id: int = 0
     job_config: dict = field(default_factory=dict)
     checkpoint_data: dict = field(default_factory=dict)
     progress: JobProgress = field(default_factory=JobProgress)
@@ -270,6 +274,7 @@ class Job:
     def from_row(cls, row: object) -> "Job":
         return cls(
             job_id=row["job_id"],  # type: ignore[index]
+            row_id=row["id"],  # type: ignore[index]
             parent_job_id=row["parent_job_id"],  # type: ignore[index]
             job_type=row["job_type"],  # type: ignore[index]
             priority=Priority(row["priority"]),  # type: ignore[index]
