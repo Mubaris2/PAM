@@ -13,6 +13,14 @@ from pam.replication.local import (
     LocalReplicator,
     ReplicationOutcome,
 )
+from pam.replication.recovery import (
+    ReplicaRecovery,
+    RecoveryCandidate,
+    RecoveryConfirmationRequired,
+    RecoveryOutcome,
+    RecoveryResult,
+    RecoveryStatus,
+)
 from pam.replication.reconciliation import (
     DisconnectOutcome,
     DisconnectReport,
@@ -52,10 +60,16 @@ __all__ = [
     "LocalReplicator",
     "Replica",
     "ReplicaRepository",
+    "ReplicaRecovery",
     "ReplicaState",
     "ReplicaVerifier",
     "ReconnectOutcome",
     "ReconnectReport",
+    "RecoveryCandidate",
+    "RecoveryConfirmationRequired",
+    "RecoveryOutcome",
+    "RecoveryResult",
+    "RecoveryStatus",
     "ReplicationOutcome",
     "StorageReconciler",
     "StorageSpaceRef",

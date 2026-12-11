@@ -1598,6 +1598,175 @@ print("RECONNECT RESULT: PASS")
 PY
 rc_reconnect=${PIPESTATUS[0]}
 
+section "INTEGRITY"
+# Integrity scanning and recovery on the real target filesystem: a copy is
+# damaged on disk, detected by hash, isolated, then restored from a
+# healthy copy.
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/integrity.txt"
+import hashlib, os, sys
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.deletion import EligibilityCalculator
+from pam.integrity import IntegrityScanner
+from pam.media import MediaService
+from pam.replication import (
+    LocalReplicator, ReplicaRecovery, ReplicaRepository, ReplicaState,
+)
+from pam.storage.local import StorageRegistry
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+replicas = ReplicaRepository(conn)
+registry = StorageRegistry(conn)
+scanner = IntegrityScanner(conn, repository=replicas)
+recovery = ReplicaRecovery(conn, repository=replicas)
+calculator = EligibilityCalculator(conn)
+
+problems = []
+
+def register(storage_id, mount, device):
+    conn.execute(
+        "INSERT INTO storage_spaces (storage_id, display_name, storage_type, "
+        "physical_device_id, mount_path, is_available, is_selected, is_verified) "
+        "VALUES (?,?,?,?,?,1,1,1)",
+        (storage_id, storage_id, "local", device, mount),
+    )
+    conn.commit()
+
+S1 = os.path.join(disk1, "int_space1")
+S2 = os.path.join(disk2, "int_space2")
+for d in (S1, S2):
+    os.makedirs(d, exist_ok=True)
+register("fs:int-space-1", S1, "int-disk-a")
+register("fs:int-space-2", S2, "int-disk-b")
+
+# A media item with two verified copies on two disks.
+src_dir = os.path.join(source, "integrity")
+os.makedirs(src_dir, exist_ok=True)
+original = os.path.join(src_dir, "intact.jpg")
+content = os.urandom(24 * 1024) + b"step13-integrity"
+with open(original, "wb") as f:
+    f.write(content)
+digest = hashlib.sha256(content).hexdigest()
+media, _ = MediaService(conn).register_file(original, digest)
+
+batch = LocalReplicator(conn).replicate(
+    media, source_path=original,
+    spaces=[registry.get("fs:int-space-1"), registry.get("fs:int-space-2")],
+)
+print("initial copies:", [o.state.value for o in batch.outcomes])
+if not batch.all_verified:
+    problems.append("the initial copies were not both verified")
+
+stored = {r.storage_id: r for r in replicas.list_for_media(media.media_id)}
+copy1 = stored["fs:int-space-1"].replica_path
+copy2 = stored["fs:int-space-2"].replica_path
+print("copy 1:", copy1)
+print("copy 2:", copy2)
+
+print("\n== damage one copy on disk ==")
+with open(copy1, "wb") as f:
+    f.write(b"this is not what the original said")
+print("the copy on disk was overwritten with different bytes")
+
+print("\n== the integrity scan detects it ==")
+report = scanner.scan(media_ids=[media.media_id])
+print(report.summary())
+print("corrupted media:", len(report.corrupted_media))
+if report.corrupted != 1:
+    problems.append("the hash mismatch was not detected")
+if media.media_id not in report.corrupted_media:
+    problems.append("the corrupted media was not reported")
+
+after = {r.storage_id: r for r in replicas.list_for_media(media.media_id)}
+print("states after the scan:", {k: v.state.value for k, v in after.items()})
+if after["fs:int-space-1"].state is not ReplicaState.CORRUPTED:
+    problems.append("the damaged replica was not marked corrupted")
+
+print("\n== the corrupted copy is isolated ==")
+result = calculator.evaluate(media.media_id)
+print("eligible:", result.is_eligible, "count:", result.independent_verified_count)
+if result.is_eligible:
+    problems.append("a corrupted copy still counted toward deletion eligibility")
+if result.independent_verified_count != 1:
+    problems.append("the corrupted copy was counted (%d)" % result.independent_verified_count)
+if scanner.is_isolated(after["fs:int-space-1"]):
+    print("the damaged replica is isolated: OK")
+
+print("\n== recovery needs confirmation ==")
+all_candidates = recovery.candidates()
+candidates = [c for c in all_candidates if c.media_id == media.media_id]
+print("candidates for this item:", len(candidates))
+if len(candidates) != 1:
+    problems.append("expected one recovery candidate, got %d" % len(candidates))
+try:
+    recovery.recover(confirmed=False)
+    problems.append("recovery happened without confirmation")
+except Exception as exc:
+    print("recovery refused without confirmation: OK")
+
+print("\n== the confirmation prompt ==")
+text = recovery.request_confirmation(candidates)
+print(text)
+if copy1 not in text:
+    problems.append("the confirmation prompt does not name the broken copy")
+if "corrupted" not in text:
+    problems.append("the confirmation prompt does not say what is wrong")
+
+print("\n== confirmed recovery ==")
+outcome = recovery.recover(candidates=candidates, confirmed=True)
+print(outcome.summary())
+if outcome.restored_count != 1:
+    problems.append("the copy was not restored")
+if outcome.failed_count:
+    problems.append("the recovery reported failures")
+
+restored = {r.storage_id: r for r in replicas.list_for_media(media.media_id)}
+print("states after recovery:", {k: v.state.value for k, v in restored.items()})
+if restored["fs:int-space-1"].state is not ReplicaState.VERIFIED:
+    problems.append("the restored copy is not verified")
+
+# The restored file must hold the original bytes.
+h = hashlib.sha256()
+with open(copy1, "rb") as f:
+    while True:
+        b = f.read(1 << 20)
+        if not b:
+            break
+        h.update(b)
+print("restored copy hash matches:", h.hexdigest() == digest)
+if h.hexdigest() != digest:
+    problems.append("the restored copy does not hold the original bytes")
+
+# The two-copy rule must be restored.
+result = calculator.evaluate(media.media_id)
+print("eligible again:", result.is_eligible, "count:", result.independent_verified_count)
+if not result.is_eligible:
+    problems.append("the two-copy rule was not restored")
+
+# A second scan must find everything healthy.
+report = scanner.scan(media_ids=[media.media_id])
+print(report.summary())
+if not report.is_clean:
+    problems.append("the second scan did not come back clean")
+
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("INTEGRITY RESULT: FAIL")
+    sys.exit(1)
+print("INTEGRITY RESULT: PASS")
+PY
+rc_integrity=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -1609,7 +1778,8 @@ echo "ingestion exit: $rc_ingestion"
 echo "replication exit: $rc_replication"
 echo "deletion exit: $rc_deletion"
 echo "reconnect exit: $rc_reconnect"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ]; then
+echo "integrity exit: $rc_integrity"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

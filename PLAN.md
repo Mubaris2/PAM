@@ -90,7 +90,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Disconnecting a storage device marks its replicas missing, reconnecting rescans and verifies, and user receives single confirmation prompt for newly eligible deletions.
   - Tag: [builder]
 
-- [ ] Step 13: Corruption detection, isolation, and recovery
+- [x] Step 13: Corruption detection, isolation, and recovery
   - Files: `src/pam/integrity/__init__.py`, `src/pam/integrity/scanner.py`, `src/pam/replication/recovery.py`
   - Do: Implement integrity scanning that re-verifies replica hashes. When hash mismatch detected, mark replica corrupted and isolate from use. Never count corrupted replica toward deletion eligibility or present it as healthy. Provide recovery workflow that identifies media with corrupted or missing replicas and re-copies from verified replica to restore two independent verified copies. Require explicit confirmation for recovery operations.
   - Done when: Integrity scan detects corrupted replica by hash mismatch, marks it corrupted, recalculates deletion eligibility correctly excluding it, and recovery workflow can restore missing replica from healthy source.
