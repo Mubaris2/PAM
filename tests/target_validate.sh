@@ -679,12 +679,145 @@ print("OVERRIDES RESULT: PASS")
 PY
 rc_overrides=${PIPESTATUS[0]}
 
+section "JOBS"
+# The persistent job system on the real target database: priorities, the
+# worker pool's device-dependent limit, and checkpoints.
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - <<'PY' 2>&1 | tee "$REPORT_DIR/jobs.txt"
+import os, sys
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.jobs import (
+    Checkpoint,
+    JobScheduler,
+    JobState,
+    JobWorker,
+    Priority,
+    default_priority,
+    worker_thread_limit,
+)
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+scheduler = JobScheduler(conn, connection_factory=db.thread_connect)
+
+problems = []
+
+# Device-dependent worker limit.
+limit = worker_thread_limit()
+cpu = os.cpu_count() or 1
+print(f"cpu threads reported: {cpu}")
+print(f"worker limit (70% policy): {limit}")
+if limit < 1:
+    problems.append("worker limit was below one")
+if limit > cpu:
+    problems.append("worker limit exceeded the device's thread count")
+
+# Priorities follow the confirmed hierarchy.
+print("priority defaults:")
+for job_type in ("recovery", "ingest", "replicate", "delete", "metadata",
+                  "catalogue", "thumbnail", "index"):
+    print(f"  {job_type:12s} -> {default_priority(job_type).value}")
+
+if default_priority("recovery") is not Priority.CRITICAL:
+    problems.append("recovery is not critical")
+if default_priority("ingest") is not Priority.HIGH:
+    problems.append("ingestion is not high")
+if default_priority("metadata") is not Priority.NORMAL:
+    problems.append("metadata is not normal")
+if default_priority("thumbnail") is not Priority.LOW:
+    problems.append("thumbnails are not low")
+
+# A parent job with children.
+parent = scheduler.create_job("ingest_batch", {"source": "/photos"}, priority=Priority.HIGH)
+child1 = scheduler.create_child(parent.job_id, "ingest_file", {"name": "a.jpg"})
+child2 = scheduler.create_child(parent.job_id, "ingest_file", {"name": "b.jpg"})
+print(f"parent {parent.job_id} with {len(scheduler.list_children(parent.job_id))} children")
+if len(scheduler.list_children(parent.job_id)) != 2:
+    problems.append("children were not recorded under the parent")
+if child1.priority is not Priority.HIGH:
+    problems.append("child did not inherit the parent priority")
+
+# Priority ordering: critical must come first.
+scheduler.create_job("thumbnail", priority=Priority.LOW)
+critical = scheduler.create_job("recovery", priority=Priority.CRITICAL)
+queue = scheduler.pending_queue()
+print("queue order:", [j.job.priority.value for j in queue])
+if queue[0].job.job_id != critical.job_id:
+    problems.append("the critical job was not served first")
+
+# Run a job on the pool, checkpointing as it goes.
+work_job = scheduler.create_job("ingest_files", total=3)
+
+
+def work(context):
+    for i in range(3):
+        context.save_checkpoint(cursor=f"file-{i}", processed=i + 1, total=3)
+    return "copied"
+
+
+with JobWorker(scheduler, thread_limit=limit) as worker:
+    worker.submit(work_job.job_id, work).result(timeout=60)
+
+stored = scheduler.get(work_job.job_id)
+print("job state after run:", stored.state.value)
+if stored.state is not JobState.SUCCEEDED:
+    problems.append(f"job did not succeed: {stored.state.value}")
+checkpoint = Checkpoint.from_json(stored.checkpoint_data.get("raw"))
+print("checkpoint:", checkpoint.cursor, checkpoint.processed, "/", checkpoint.total)
+if checkpoint.processed != 3:
+    problems.append("the checkpoint did not record all three units")
+
+# A failing job must be marked failed with its message.
+bad_job = scheduler.create_job("ingest_files")
+
+
+def failing(context):
+    raise RuntimeError("simulated failure")
+
+
+with JobWorker(scheduler, thread_limit=limit) as worker:
+    try:
+        worker.submit(bad_job.job_id, failing).result(timeout=60)
+    except RuntimeError:
+        pass
+
+bad = scheduler.get(bad_job.job_id)
+print("failing job state:", bad.state.value, "-", bad.error_message)
+if bad.state is not JobState.FAILED:
+    problems.append("a failing job was not marked failed")
+if "simulated failure" not in (bad.error_message or ""):
+    problems.append("the failure message was not recorded")
+
+# Events are recorded against the job.
+events = scheduler.list_events(work_job.job_id)
+print("events recorded:", len(events))
+if not any(e.event_type == "state_changed" for e in events):
+    problems.append("no state change event was recorded")
+
+print("job summary:", scheduler.summary())
+conn.close()
+
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("JOBS RESULT: FAIL")
+    sys.exit(1)
+print("JOBS RESULT: PASS")
+PY
+rc_jobs=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
 echo "metadata exit: $rc_metadata"
 echo "overrides exit: $rc_overrides"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ]; then
+echo "jobs exit: $rc_jobs"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

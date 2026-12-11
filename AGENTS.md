@@ -15,7 +15,8 @@ Desktop application for preserving and organizing personal photo/video archives 
 - `src/pam/storage/`: Discovery, registration, device identity. `discovery.py` = injectable `DeviceResolver` (sysfs/mountinfo); `local.py` = registry + `count_independent_verified()`
 - `src/pam/media/` content hashing + logical media (`hasher.py`, `models.py`, `filenames.py`, `repository.py`); `src/pam/replication/` replica state machine (`state_machine.py`), `Replica`/`VerificationResult` (`models.py`), re-hash check (`verifier.py`), persistence + `IndependenceCounter` (`repository.py`)
 - `src/pam/metadata/` extractor registry (`registry.py`), `models.py` (field typing + datetime normalisation), `store.py` (base layer in `media_metadata`), `overrides.py` (user layer in `metadata_overrides`), `merge.py` (`MetadataMerger` effective view), `extractors/{exiftool,ffprobe}.py`; `src/pam/tags/` tags, Boolean filters, groups
-- `src/pam/search/`, `src/pam/ingestion/`, `src/pam/deletion/`, `src/pam/jobs/` (priorities, checkpoints, crash recovery)
+- `src/pam/search/`, `src/pam/ingestion/`, `src/pam/deletion/`
+- `src/pam/jobs/` persistent job system: `models.py` (Priority, JobState, worker limit), `checkpoint.py`, `scheduler.py` (only writer of `jobs`), `worker.py` (thread pool + `JobContext`)
 - `src/pam/catalogue/`, `src/pam/thumbnails/`, `src/pam/ui/` (PySide6, six sections)
 - `tests/`: pytest suite; `tests/target_validate.sh` runs on real Mint hardware
 
@@ -46,4 +47,6 @@ Desktop application for preserving and organizing personal photo/video archives 
 - **Two metadata layers**: `media_metadata` = extracted base, `metadata_overrides` = user corrections. An override never rewrites the base; `MetadataMerger` is read-only, so re-extraction can never lose a correction. Empty override value = deliberate clear, not deletion.
 - **XDG dirs**: `~/.local/share/pam/` data, `~/.config/pam/` config, `~/.cache/pam/` cache. **Cloud is optional**: local workflows must work with no cloud configured.
 - **Job priorities**: Critical recovery, High ingest/replicate/delete, Normal metadata/catalogue, Low thumbnails/indexing.
+- **Job config vs checkpoint**: `job_config` = stable intent, `checkpoint_data` = mutable progress. Never mix them. An unreadable checkpoint means *no progress*, never "skip ahead".
+- **SQLite is per-thread**: a connection belongs to the thread that made it. Worker threads use `Database.thread_connect()`; `JobScheduler(connection, connection_factory=...)`.
 - **Never format or wipe**: discovery never formats, mounts, or writes to a disk.

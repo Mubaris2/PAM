@@ -54,7 +54,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can store user override for any metadata field, retrieve effective metadata respecting overrides, and preserve original extracted value when override exists.
   - Tag: [builder]
 
-- [ ] Step 7: Job system with persistent state and checkpoints
+- [x] Step 7: Job system with persistent state and checkpoints
   - Files: `src/pam/jobs/__init__.py`, `src/pam/jobs/models.py`, `src/pam/jobs/scheduler.py`, `src/pam/jobs/worker.py`, `src/pam/jobs/checkpoint.py`
   - Do: Implement persistent job system with parent and child jobs. Store job config as stable intent and checkpoint data as mutable progress. Support four priority levels from spec with Critical highest, High for ingestion/replication/deletion, Normal for metadata/catalogue, Low for thumbnails/indexing. Implement thread pool worker with device-dependent limit at approximately 70 percent of available CPU threads. Track job states, progress, logs, and events. Store timestamps in UTC.
   - Done when: Can create parent job with child jobs, schedule by priority, execute with worker pool respecting thread limit, checkpoint progress, and query job state from database.
