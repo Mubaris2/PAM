@@ -36,7 +36,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can hash a file to get SHA-256 checksum, create logical media record, detect when same content hash exists, and generate collision-safe filenames.
   - Tag: [builder]
 
-- [ ] Step 4: Physical replica tracking and verification
+- [x] Step 4: Physical replica tracking and verification
   - Files: `src/pam/replication/__init__.py`, `src/pam/replication/models.py`, `src/pam/replication/verifier.py`, `src/pam/replication/state_machine.py`
   - Do: Track physical replica state machine with states for planned, copying, copied-unverified, verified, missing, corrupted, and failed. Implement verification by re-hashing and comparing to logical media hash. Track which storage space holds which replica. Never count unavailable or unverified replicas as healthy. Implement independence calculation distinguishing physical disks from partitions.
   - Done when: Can create replica records, transition through states safely, verify a copied file matches its hash, mark replicas missing when storage unavailable, and correctly calculate two independent verified copies.

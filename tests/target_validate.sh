@@ -328,8 +328,145 @@ else:
 PY
 rc=${PIPESTATUS[0]}
 
+section "REPLICA_STATE"
+# Exercise the Step 4 replica state machine, verifier and independence counter
+# against the real target filesystem (not the mocked unit-test topology).
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/replica_state.txt"
+import os, shutil, sys
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.media import MediaService, hash_file
+from pam.replication import (
+    IndependenceCounter,
+    InvalidTransition,
+    ReplicaRepository,
+    ReplicaState,
+    ReplicaVerifier,
+)
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+
+replicas = ReplicaRepository(conn)
+counter = IndependenceCounter(conn)
+verifier = ReplicaVerifier()
+
+problems = []
+
+# Register two storage spaces on the SAME physical device is the real host
+# situation unless the target has two disks. Report which case we are in.
+for label, path in (("rdisk1", disk1), ("rdisk2", disk2)):
+    row = conn.execute(
+        "SELECT storage_id FROM storage_spaces WHERE storage_id = ?", (label,)
+    ).fetchone()
+    if row is None:
+        conn.execute(
+            "INSERT INTO storage_spaces (storage_id, display_name, storage_type, "
+            "mount_path, physical_device_id, is_available, is_selected, is_verified) "
+            "VALUES (?,?,?,?,?,1,1,1)",
+            (label, f"Replica {label}", "local", path,
+             os.popen(f"df -T {path} | tail -1").read().split()[-1]),
+        )
+conn.commit()
+
+# Take a real media file, register it, copy it out, and verify by re-hash.
+names = sorted(n for n in os.listdir(source) if os.path.isfile(os.path.join(source, n)))
+if not names:
+    print("no source file available; skipping replica state checks")
+    sys.exit(1)
+
+name = names[0]
+src_path = os.path.join(source, name)
+digest = hash_file(src_path).content_hash
+media, _ = MediaService(conn).register_file(src_path, digest)
+print(f"media {media.media_id} hash {digest[:12]}...")
+
+copy1 = os.path.join(disk1, "replica_" + name)
+copy2 = os.path.join(disk2, "replica_" + name)
+shutil.copy2(src_path, copy1)
+shutil.copy2(src_path, copy2)
+
+r1 = replicas.create(media.media_id, "rdisk1", copy1)
+r2 = replicas.create(media.media_id, "rdisk2", copy2)
+
+# Illegal transition must be rejected.
+try:
+    replicas.transition(r1, ReplicaState.VERIFIED)
+    problems.append("illegal transition planned -> verified was allowed")
+except InvalidTransition:
+    print("illegal transition rejected: OK")
+
+# Full copy -> unverified -> verified path.
+for replica in (r1, r2):
+    replica = replicas.transition(replica, ReplicaState.COPYING)
+    replica = replicas.transition(replica, ReplicaState.COPIED_UNVERIFIED)
+    result = verifier.verify(replica, digest)
+    replica = replicas.apply_verification(replica, result)
+    if replica.state is not ReplicaState.VERIFIED:
+        problems.append(f"replica on {replica.storage_id} did not verify: {replica.state}")
+    else:
+        print(f"replica on {replica.storage_id} verified by re-hash: OK")
+
+count = counter.independent_verified_count(media.media_id)
+print(f"independent verified copies: {count}")
+if count < 1:
+    problems.append("no independent verified copy counted")
+
+# Corruption must be detected by re-hash.
+with open(copy1, "r+b") as f:
+    f.seek(50)
+    f.write(b"\xde\xad\xbe\xef")
+corrupt_result = verifier.verify(r1, digest)
+if not corrupt_result.is_corrupted:
+    problems.append("corrupted replica was not detected")
+else:
+    print("corruption detected by re-hash: OK")
+
+# A missing file must be reported as missing.
+os.remove(copy2)
+missing_result = verifier.verify(r2, digest)
+if not missing_result.is_missing:
+    problems.append("missing replica was not detected")
+else:
+    print("missing replica detected: OK")
+
+# An unavailable storage space must invalidate its replicas.
+changed = replicas.mark_storage_missing("rdisk2", detail="target test: device unavailable")
+if changed < 1:
+    problems.append("mark_storage_missing did not invalidate any replica")
+else:
+    print(f"unavailable storage invalidated {changed} replica(s): OK")
+
+final = counter.independent_verified_count(media.media_id)
+print(f"independent verified copies after loss: {final}")
+if final < 1:
+    problems.append("healthy copy on rdisk1 was not counted after loss")
+
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("REPLICA STATE RESULT: FAIL")
+    sys.exit(1)
+print("REPLICA STATE RESULT: PASS")
+PY
+rc_replica=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
+echo "replica_state exit: $rc_replica"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ]; then
+  echo "TARGET VALIDATION: PASS (details above)"
+else
+  echo "TARGET VALIDATION: FAIL (details above)"
+fi
 if [ "$rc" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else

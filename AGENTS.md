@@ -13,7 +13,7 @@ Desktop application for preserving and organizing personal photo/video archives 
 - `src/pam/`: `config.py` (XDG paths/settings), `logging_config.py` (rotating logs)
 - `src/pam/db/`: Schema, numbered migrations, `Database` wrapper (WAL + FKs on)
 - `src/pam/storage/`: Discovery, registration, device identity. `discovery.py` = injectable `DeviceResolver` (sysfs/mountinfo); `local.py` = registry + `count_independent_verified()`
-- `src/pam/media/` content hashing + logical media (`hasher.py`, `models.py`, `filenames.py`, `repository.py`); `src/pam/replication/` copy/verify + replica state machine
+- `src/pam/media/` content hashing + logical media (`hasher.py`, `models.py`, `filenames.py`, `repository.py`); `src/pam/replication/` replica state machine (`state_machine.py`), `Replica`/`VerificationResult` (`models.py`), re-hash check (`verifier.py`), persistence + `IndependenceCounter` (`repository.py`)
 - `src/pam/metadata/` base+override metadata, extractor registry; `src/pam/tags/` tags, Boolean filters, groups
 - `src/pam/search/`, `src/pam/ingestion/`, `src/pam/deletion/`, `src/pam/jobs/` (priorities, checkpoints, crash recovery)
 - `src/pam/catalogue/`, `src/pam/thumbnails/`, `src/pam/ui/` (PySide6, six sections)
@@ -38,6 +38,7 @@ Desktop application for preserving and organizing personal photo/video archives 
 - **Conservative recovery**: after a crash verify filesystem state before resuming; never assume an interrupted operation finished.
 - **Separate logical from physical**: one logical media item, many physical replicas. `content_hash` is UNIQUE, so duplicate content can never become two items.
 - **Hash safely**: `hashes_match()` is False when either hash is missing; an unknown hash is never verification evidence.
+- **Replica states**: only `verified` counts; `copied_unverified` means copied but not re-hashed yet. Illegal transitions raise `InvalidTransition`; transitions read the stored row, never a stale object.
 - **Base + override metadata**: preserve original extracted values when users correct fields.
 - **UTC internally, IST display**: convert only for display. **Worker limit**: ~70% of CPU threads by default; may need per-operation tuning.
 - **Modular extractors**: ExifTool/FFprobe are external. Check availability, never auto-install. **Portable catalogue is v1**: encrypted, 128px WebP thumbnails.
