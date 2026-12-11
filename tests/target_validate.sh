@@ -1767,6 +1767,144 @@ print("INTEGRITY RESULT: PASS")
 PY
 rc_integrity=${PIPESTATUS[0]}
 
+section "TAGS"
+# Tags on the real database: stable ids survive a rename, duplicate names
+# are impossible, autocomplete suggests existing names, and a tag can be
+# applied to many items at once.
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \\
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/tags.txt"
+import hashlib, os, sys
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.media import MediaService
+from pam.tags import (
+    AssignmentType, DuplicateTagError, TagAutocomplete, TagRepository,
+)
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+tags = TagRepository(conn)
+autocomplete = TagAutocomplete(tags)
+media_service = MediaService(conn)
+
+problems = []
+
+# Four media items to attach tags to.
+src_dir = os.path.join(source, "tags")
+os.makedirs(src_dir, exist_ok=True)
+media_ids = []
+paths = []
+for index in range(4):
+    path = os.path.join(src_dir, "tagged_%d.jpg" % index)
+    content = os.urandom(8 * 1024) + ("step14-%d" % index).encode()
+    with open(path, "wb") as f:
+        f.write(content)
+    media, _ = media_service.register_file(
+        path, hashlib.sha256(content).hexdigest()
+    )
+    media_ids.append(media.media_id)
+    paths.append(path)
+
+print("== creating tags ==")
+holiday = tags.create("holiday")
+print("created:", holiday.tag_id, holiday.name)
+if tags.count() != 1:
+    problems.append("the tag was not stored")
+
+print("\n== duplicate names are impossible ==")
+try:
+    tags.create("holiday")
+    problems.append("a duplicate tag name was allowed")
+except DuplicateTagError:
+    print("a duplicate name was refused: OK")
+try:
+    tags.create("HOLIDAY")
+    problems.append("a case-variant duplicate name was allowed")
+except DuplicateTagError:
+    print("a case-variant duplicate name was refused: OK")
+assert tags.count() == 1
+
+print("\n== a rename keeps the tag id ==")
+renamed = tags.rename(holiday.tag_id, "vacation-2024")
+print("renamed to:", renamed.name, "id kept:", renamed.tag_id == holiday.tag_id)
+if renamed.tag_id != holiday.tag_id:
+    problems.append("renaming changed the tag id")
+if renamed.name != "vacation-2024":
+    problems.append("the tag was not renamed")
+
+print("\n== assigning to many items ==")
+tag, made = tags.assign_tag_to_many_by_name(media_ids, "family and friends")
+print("tag:", tag.name, "newly tagged:", made)
+if made != 4:
+    problems.append("expected 4 newly tagged items, got %d" % made)
+for media_id in media_ids:
+    names = [t.name for t in tags.tags_for_media(media_id)]
+    if "family and friends" not in names:
+        problems.append("an item was not tagged")
+    if tags.count_for_media(media_id) != 1:
+        problems.append("an item ended up with the wrong number of tags")
+
+# Tagging the same items again must report zero new assignments.
+tag2, made_again = tags.assign_tag_to_many_by_name(media_ids, "family and friends")
+print("newly tagged on the second pass:", made_again)
+if made_again != 0:
+    problems.append("re-tagging counted as new work")
+if tag2.tag_id != tag.tag_id:
+    problems.append("re-tagging created a second tag")
+
+print("\n== autocomplete ==")
+tags.create("familyday")
+names = autocomplete.complete("famil")
+print("suggestions for 'famil':", names)
+if "family and friends" not in names or "familyday" not in names:
+    problems.append("autocomplete missed an existing tag")
+if autocomplete.complete("") != []:
+    problems.append("an empty prefix returned suggestions")
+if autocomplete.complete("zzz") != []:
+    problems.append("a non-matching prefix returned suggestions")
+
+print("\n== assignments survive the rename ==")
+after = [t.name for t in tags.tags_for_media(media_ids[0])]
+print("tags on the first item:", after)
+if "family and friends" not in after:
+    problems.append("an assignment was lost")
+if tags.media_for_tag(tag.tag_id) != media_ids:
+    problems.append("the tag no longer lists the same media")
+
+print("\n== the people-related grouping ==")
+group = tags.create_group("family and friends", [tag.tag_id])
+print("group:", group.name, "tags:", tags.group_tag_ids(group.group_id))
+if tags.group_tag_ids(group.group_id) != [tag.tag_id]:
+    problems.append("the group did not hold its tag")
+if tags.dependent_groups(tag.tag_id) != [group.group_id]:
+    problems.append("the dependent group was not found")
+
+print("\n== removing a tag ==")
+tags.assign(media_ids[0], holiday.tag_id)
+before = tags.count_for_media(media_ids[0])
+removed = tags.delete(holiday.tag_id)
+print("assignments removed with the tag:", removed, "count before:", before)
+if removed < 1:
+    problems.append("deleting a tag removed no assignments")
+if tags.get_by_id(holiday.tag_id) is not None:
+    problems.append("the tag was not deleted")
+
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("TAGS RESULT: FAIL")
+    sys.exit(1)
+print("TAGS RESULT: PASS")
+PY
+rc_tags=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -1779,7 +1917,8 @@ echo "replication exit: $rc_replication"
 echo "deletion exit: $rc_deletion"
 echo "reconnect exit: $rc_reconnect"
 echo "integrity exit: $rc_integrity"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ]; then
+echo "tags exit: $rc_tags"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

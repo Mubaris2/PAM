@@ -96,7 +96,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Integrity scan detects corrupted replica by hash mismatch, marks it corrupted, recalculates deletion eligibility correctly excluding it, and recovery workflow can restore missing replica from healthy source.
   - Tag: [builder]
 
-- [ ] Step 14: Tag system with IDs, autocomplete, and manual assignment
+- [x] Step 14: Tag system with IDs, autocomplete, and manual assignment
   - Files: `src/pam/tags/__init__.py`, `src/pam/tags/models.py`, `src/pam/tags/repository.py`, `src/pam/tags/autocomplete.py`
   - Do: Implement tag system with stable tag IDs and tag names. Store tag assignments linking media ID to tag ID. Implement autocomplete for tag names during input. Validate to prevent duplicate tag names. Support manual tag assignment to single or multiple selected media items. Store family and friends grouping with that exact wording.
   - Done when: Can create tags with stable IDs, assign tags to media items, get autocomplete suggestions while typing, prevent duplicate tag names, and assign tags to multiple items in bulk.
