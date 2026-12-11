@@ -134,6 +134,8 @@ You learn how to implement a two-layer data model where user edits preserve the 
 
 **Check question:** When would you want to see the original extracted metadata even though an override exists?
 
+**What was built:** `src/pam/metadata/overrides.py` writes user corrections into the separate `metadata_overrides` table with an upsert on `(media_id, field_name)`, so a correction replaces the previous correction but never touches the extracted base value in `media_metadata`. An empty or `None` value is stored as a deliberate clearing rather than being dropped, and datetime overrides are normalised to UTC like the base layer. `src/pam/metadata/merge.py` presents the effective view: `MetadataMerger.merge()` returns a `MergedMetadata` whose `MergedField`s carry the effective value, the source (`override`, `base` or `none`), and *both* underlying values, so the original extraction is always still available. The merge is strictly read-only — it never writes, which is why a re-extraction can update the base layer without ever losing a correction. `MetadataMerger.merge_field()` and `effective_value()` handle single fields, and `overridden_fields` / `corrected_fields` separate "the user touched this" from "the user changed this". 269 tests pass, and `tests/target_validate.sh` gained an `OVERRIDES` section that checks on the real target database that an override wins over the base value, the base value survives, a field with no override falls back to the base, a re-extraction does not destroy the correction, and clearing the override restores the extracted value.
+
 ## Step 7: Job system with persistent state and checkpoints
 You learn how to design a job system that persists across application restarts and uses checkpoint data for safe resumption.
 

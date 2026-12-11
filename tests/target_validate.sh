@@ -571,11 +571,120 @@ print("METADATA RESULT: PASS")
 PY
 rc_metadata=${PIPESTATUS[0]}
 
+section "OVERRIDES"
+# The base and override layers must both survive on the real target database.
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" <<'PY' 2>&1 | tee "$REPORT_DIR/overrides.txt"
+import os, sys
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.media import MediaService, hash_file
+from pam.metadata import (
+    ExtractorStatus,
+    ExtractionResult,
+    FieldValue,
+    MetadataMerger,
+    MetadataStore,
+    OverrideStore,
+    ValueSource,
+)
+
+source, disk1 = sys.argv[1], sys.argv[2]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+base = MetadataStore(conn)
+overrides = OverrideStore(conn)
+merger = MetadataMerger(conn)
+
+problems = []
+
+image = None
+for name in sorted(os.listdir(source)):
+    if os.path.splitext(name)[1].lower() in (".jpg", ".jpeg", ".png", ".tif"):
+        image = os.path.join(source, name)
+        break
+if image is None:
+    print("no image available; skipping override checks")
+    conn.close()
+    sys.exit(1)
+
+digest = hash_file(image).content_hash
+media, _ = MediaService(conn).register_file(image, digest)
+
+# A base extraction with a deliberately wrong value.
+base.store_result(media.media_id, ExtractionResult(
+    path=image, extractor="exiftool", status=ExtractorStatus.OK,
+    media_type="image",
+    fields=[
+        FieldValue.from_raw("artist", "Wrong Photographer", "exiftool"),
+        FieldValue.from_raw("title", "A Title", "exiftool"),
+    ],
+))
+print("base fields stored:", base.count(media.media_id))
+
+# A user correction.
+overrides.set_override(media.media_id, "artist", "Correct Photographer")
+print("overrides stored:", overrides.count(media.media_id))
+
+merged = merger.merge(media.media_id)
+print("effective artist:", merged.value("artist"))
+print("base artist kept:", merged.get("artist").base_value)
+print("effective title:", merged.value("title"))
+
+if merged.value("artist") != "Correct Photographer":
+    problems.append("override did not win over the base value")
+if merged.get("artist").base_value != "Wrong Photographer":
+    problems.append("base value was destroyed by the override")
+if merged.value("title") != "A Title":
+    problems.append("a field with no override did not fall back to the base")
+if merged.get("artist").source is not ValueSource.OVERRIDE:
+    problems.append("merged field did not report the override as its source")
+
+# A re-extraction must not destroy the correction.
+base.store_result(media.media_id, ExtractionResult(
+    path=image, extractor="exiftool", status=ExtractorStatus.OK,
+    media_type="image",
+    fields=[
+        FieldValue.from_raw("artist", "Still Wrong", "exiftool"),
+        FieldValue.from_raw("title", "A Title", "exiftool"),
+    ],
+))
+merged = merger.merge(media.media_id)
+print("after re-extraction, effective artist:", merged.value("artist"))
+print("after re-extraction, base artist:", merged.get("artist").base_value)
+if merged.value("artist") != "Correct Photographer":
+    problems.append("re-extraction destroyed the user override")
+if merged.get("artist").base_value != "Still Wrong":
+    problems.append("re-extraction did not update the base layer")
+
+# Removing the override restores the extracted value.
+overrides.clear_override(media.media_id, "artist")
+restored = merger.merge(media.media_id).value("artist")
+print("after clearing the override, effective artist:", restored)
+if restored != "Still Wrong":
+    problems.append("clearing the override did not restore the base value")
+
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("OVERRIDES RESULT: FAIL")
+    sys.exit(1)
+print("OVERRIDES RESULT: PASS")
+PY
+rc_overrides=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
 echo "metadata exit: $rc_metadata"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ]; then
+echo "overrides exit: $rc_overrides"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

@@ -11,6 +11,14 @@ from pam.metadata.models import (
     classify_value,
     normalise_datetime,
 )
+from pam.metadata.merge import (
+    MergedField,
+    MergedMetadata,
+    MetadataMerger,
+    ValueSource,
+    merge_metadata,
+)
+from pam.metadata.overrides import Override, OverrideStore
 from pam.metadata.registry import ExtractorRegistry, default_extractors
 from pam.metadata.store import (
     MetadataStore,
@@ -30,9 +38,16 @@ __all__ = [
     "FFprobeExtractor",
     "FieldValue",
     "MetadataStore",
+    "MetadataMerger",
+    "MergedField",
+    "MergedMetadata",
+    "Override",
+    "OverrideStore",
     "StoredField",
+    "ValueSource",
     "classify_value",
     "default_extractors",
+    "merge_metadata",
     "normalise_datetime",
     "store_extraction",
 ]

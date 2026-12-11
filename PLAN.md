@@ -48,7 +48,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can extract metadata from JPEG and MP4 files, store base metadata in database, detect when ExifTool or FFprobe is unavailable, and re-extract metadata on demand.
   - Tag: [builder]
 
-- [ ] Step 6: Metadata override layer and user corrections
+- [x] Step 6: Metadata override layer and user corrections
   - Files: `src/pam/metadata/overrides.py`, `src/pam/metadata/merge.py`
   - Do: Implement user metadata override layer separate from base extracted metadata. When user edits a field, store override without destroying original extraction. Implement merge logic that presents override when present, falls back to base otherwise. Preserve both layers for every metadata field.
   - Done when: Can store user override for any metadata field, retrieve effective metadata respecting overrides, and preserve original extracted value when override exists.
