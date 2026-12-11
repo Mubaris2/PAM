@@ -1,5 +1,16 @@
 """Metadata extraction: external tools, the registry, and the base layer."""
 
+from pam.metadata.analyzers import (
+    AnalyzerRegistry,
+    CameraAnalyzer,
+    DateAnalyzer,
+    FilenameAnalyzer,
+    LocationAnalyzer,
+    MediaTypeAnalyzer,
+    SuggestionSource,
+    TagCandidate,
+)
+
 from pam.metadata.extractors.exiftool import ExifToolError, ExifToolExtractor
 from pam.metadata.extractors.ffprobe import FFprobeError, FFprobeExtractor
 from pam.metadata.models import (
@@ -27,6 +38,9 @@ from pam.metadata.store import (
 )
 
 __all__ = [
+    "AnalyzerRegistry",
+    "CameraAnalyzer",
+    "DateAnalyzer",
     "ExifToolError",
     "ExifToolExtractor",
     "ExtractorInfo",
@@ -37,6 +51,9 @@ __all__ = [
     "FFprobeError",
     "FFprobeExtractor",
     "FieldValue",
+    "FilenameAnalyzer",
+    "LocationAnalyzer",
+    "MediaTypeAnalyzer",
     "MetadataStore",
     "MetadataMerger",
     "MergedField",
@@ -44,6 +61,8 @@ __all__ = [
     "Override",
     "OverrideStore",
     "StoredField",
+    "SuggestionSource",
+    "TagCandidate",
     "ValueSource",
     "classify_value",
     "default_extractors",

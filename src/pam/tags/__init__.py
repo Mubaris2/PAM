@@ -13,6 +13,12 @@ from pam.tags.models import (
     new_tag_id,
     validate_tag_name,
 )
+from pam.tags.suggestions import (
+    Suggestion,
+    SuggestionReview,
+    SuggestionService,
+    SuggestionStatus,
+)
 from pam.tags.repository import TagRepository
 
 __all__ = [
@@ -21,6 +27,9 @@ __all__ = [
     "FAMILY_AND_FRIENDS",
     "InvalidTagName",
     "Suggestion",
+    "SuggestionReview",
+    "SuggestionService",
+    "SuggestionStatus",
     "Tag",
     "TagAssignment",
     "TagAutocomplete",

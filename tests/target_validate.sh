@@ -1771,7 +1771,7 @@ section "TAGS"
 # Tags on the real database: stable ids survive a rename, duplicate names
 # are impossible, autocomplete suggests existing names, and a tag can be
 # applied to many items at once.
-XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \\
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
 ./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/tags.txt"
 import hashlib, os, sys
 
@@ -1811,9 +1811,9 @@ for index in range(4):
     paths.append(path)
 
 print("== creating tags ==")
-holiday = tags.create("holiday")
+holiday, _created = tags.create_if_missing("holiday")
 print("created:", holiday.tag_id, holiday.name)
-if tags.count() != 1:
+if tags.get_by_id(holiday.tag_id) is None:
     problems.append("the tag was not stored")
 
 print("\n== duplicate names are impossible ==")
@@ -1827,7 +1827,8 @@ try:
     problems.append("a case-variant duplicate name was allowed")
 except DuplicateTagError:
     print("a case-variant duplicate name was refused: OK")
-assert tags.count() == 1
+assert tags.get_by_id(holiday.tag_id) is not None
+assert tags.get_by_name("HOLIDAY") is not None
 
 print("\n== a rename keeps the tag id ==")
 renamed = tags.rename(holiday.tag_id, "vacation-2024")
@@ -1858,7 +1859,7 @@ if tag2.tag_id != tag.tag_id:
     problems.append("re-tagging created a second tag")
 
 print("\n== autocomplete ==")
-tags.create("familyday")
+tags.create_if_missing("familyday")
 names = autocomplete.complete("famil")
 print("suggestions for 'famil':", names)
 if "family and friends" not in names or "familyday" not in names:
@@ -1905,6 +1906,150 @@ print("TAGS RESULT: PASS")
 PY
 rc_tags=${PIPESTATUS[0]}
 
+section "SUGGESTIONS"
+# Automatic tag suggestions on the real database: metadata is analysed into
+# candidates, the user reviews them, and only the accepted ones become
+# tag assignments.
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/suggestions.txt"
+import hashlib, os, sys
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.media import MediaService
+from pam.media.models import MediaType
+from pam.metadata.models import ExtractionResult, ExtractorStatus, FieldValue
+from pam.metadata.store import MetadataStore
+from pam.tags import AssignmentType, SuggestionService, SuggestionStatus, TagRepository
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+tags = TagRepository(conn)
+service = SuggestionService(conn)
+store = MetadataStore(conn)
+
+problems = []
+
+src_dir = os.path.join(source, "suggestions", "Holiday")
+os.makedirs(src_dir, exist_ok=True)
+path = os.path.join(src_dir, "sunset.jpg")
+content = os.urandom(8 * 1024) + b"step15-suggestions"
+with open(path, "wb") as f:
+    f.write(content)
+media, _ = MediaService(conn).register_file(
+    path, hashlib.sha256(content).hexdigest()
+)
+
+# Store the metadata a real extraction would have produced.
+store.store_result(
+    media.media_id,
+    ExtractionResult(
+        path=path,
+        extractor="exiftool",
+        status=ExtractorStatus.OK,
+        media_type=MediaType.IMAGE,
+        fields=[
+            FieldValue.from_raw("EXIF:DateTimeOriginal", "2024:05:01 18:30:00",
+                                extractor="exiftool"),
+            FieldValue.from_raw("Composite:City", "Mumbai", extractor="exiftool"),
+            FieldValue.from_raw("EXIF:Make", "Canon", extractor="exiftool"),
+            FieldValue.from_raw("EXIF:Model", "EOS R6", extractor="exiftool"),
+        ],
+    ),
+)
+
+print("== the candidates the analyzers found ==")
+candidates = service.candidates(media.media_id)
+for candidate in candidates:
+    print("  %-20s %-10s %s" % (candidate.name, candidate.source, candidate.reason))
+names = [c.name for c in candidates]
+for expected in ("2024", "spring", "Mumbai", "photo", "Canon EOS R6", "Holiday"):
+    if expected not in names:
+        problems.append("expected the suggestion %r, got %r" % (expected, names))
+
+print("\n== nothing is applied before the user says so ==")
+review = service.suggest(media.media_id)
+print("pending suggestions:", len(review.pending))
+if not review.pending:
+    problems.append("no suggestions were presented")
+if tags.tags_for_media(media.media_id):
+    problems.append("a tag was applied before the user decided")
+
+print("\n== the user reviews and decides ==")
+service.reject(review, "photo")
+service.modify(review, "spring", "Spring 2024")
+service.accept(review, "2024")
+service.accept(review, "Mumbai")
+service.accept(review, "Canon EOS R6")
+service.accept(review, "Holiday")
+print("accepted:", len(review.accepted), "rejected:", len(review.rejected))
+
+applied = service.apply(review)
+print("applied:", [t.name for t in applied])
+
+tagged = {t.name for t in tags.tags_for_media(media.media_id)}
+tagged_lower = {name.lower() for name in tagged}
+print("the item now carries:", sorted(tagged))
+for expected in ("2024", "Spring 2024", "Mumbai", "Canon EOS R6", "Holiday"):
+    if expected.lower() not in tagged_lower:
+        problems.append("the accepted tag %r was not applied" % expected)
+for absent in ("spring", "photo"):
+    if absent in tagged_lower:
+        problems.append("the tag %r should not have been applied" % absent)
+
+print("\n== the applied suggestions are marked automatic ==")
+assignments = tags.assignments_for_media(media.media_id)
+kinds = {a.assignment_type for a in assignments}
+print("assignment types:", sorted(k.value for k in kinds))
+if AssignmentType.AUTOMATIC not in kinds:
+    problems.append("an applied suggestion was not marked automatic")
+
+print("\n== a tag the item already has is not offered again ==")
+review2 = service.suggest(media.media_id)
+already = review2.by_name("2024")
+print("the status of 2024:", already.status.value)
+if already.status is not SuggestionStatus.ALREADY_ASSIGNED:
+    problems.append("an already-assigned tag was offered again")
+
+print("\n== an unparseable date suggests nothing ==")
+other_path = os.path.join(src_dir, "nodate.jpg")
+other_content = os.urandom(4 * 1024) + b"step15-nodate"
+with open(other_path, "wb") as f:
+    f.write(other_content)
+other, _ = MediaService(conn).register_file(
+    other_path, hashlib.sha256(other_content).hexdigest()
+)
+store.store_result(
+    other.media_id,
+    ExtractionResult(
+        path=other_path,
+        extractor="exiftool",
+        status=ExtractorStatus.OK,
+        media_type=MediaType.IMAGE,
+        fields=[FieldValue.from_raw("EXIF:DateTimeOriginal", "not a date",
+                                    extractor="exiftool")],
+    ),
+)
+other_names = [c.name for c in service.candidates(other.media_id)]
+print("candidates:", other_names)
+if any(n.isdigit() for n in other_names):
+    problems.append("a year was suggested from an unparseable date")
+
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("SUGGESTIONS RESULT: FAIL")
+    sys.exit(1)
+print("SUGGESTIONS RESULT: PASS")
+PY
+rc_suggestions=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -1918,7 +2063,8 @@ echo "deletion exit: $rc_deletion"
 echo "reconnect exit: $rc_reconnect"
 echo "integrity exit: $rc_integrity"
 echo "tags exit: $rc_tags"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ]; then
+echo "suggestions exit: $rc_suggestions"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

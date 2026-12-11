@@ -102,7 +102,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can create tags with stable IDs, assign tags to media items, get autocomplete suggestions while typing, prevent duplicate tag names, and assign tags to multiple items in bulk.
   - Tag: [builder]
 
-- [ ] Step 15: Automatic tag suggestions
+- [x] Step 15: Automatic tag suggestions
   - Files: `src/pam/tags/suggestions.py`, `src/pam/metadata/analyzers.py`
   - Do: Implement automatic tag suggestion based on extracted metadata. Suggest tags from location metadata, date-based patterns like year or season, file type, camera model, or other relevant metadata fields. Present suggestions to user for review. User can accept, reject, or modify suggested tags. Store accepted suggestions as normal tag assignments.
   - Done when: Can analyze media metadata to generate tag suggestions, present suggestions to user, and store accepted suggestions as tag assignments.
