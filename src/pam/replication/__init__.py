@@ -13,6 +13,13 @@ from pam.replication.local import (
     LocalReplicator,
     ReplicationOutcome,
 )
+from pam.replication.reconciliation import (
+    DisconnectOutcome,
+    DisconnectReport,
+    ReconnectOutcome,
+    ReconnectReport,
+    StorageReconciler,
+)
 from pam.replication.models import Replica, StorageSpaceRef, VerificationResult
 from pam.replication.repository import IndependenceCounter, ReplicaRepository
 from pam.replication.state_machine import (
@@ -38,6 +45,8 @@ __all__ = [
     "BatchOutcome",
     "CopyError",
     "CopyResult",
+    "DisconnectOutcome",
+    "DisconnectReport",
     "IndependenceCounter",
     "InvalidTransition",
     "LocalReplicator",
@@ -45,7 +54,10 @@ __all__ = [
     "ReplicaRepository",
     "ReplicaState",
     "ReplicaVerifier",
+    "ReconnectOutcome",
+    "ReconnectReport",
     "ReplicationOutcome",
+    "StorageReconciler",
     "StorageSpaceRef",
     "VerificationResult",
     "assert_transition",

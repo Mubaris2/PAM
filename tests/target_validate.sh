@@ -1396,6 +1396,208 @@ print("DELETION RESULT: PASS")
 PY
 rc_deletion=${PIPESTATUS[0]}
 
+section "RECONNECT"
+# A storage space goes away and comes back. The replicas must be marked
+# missing while it is gone, re-verified against the real bytes when it
+# returns, and the user must get ONE confirmation for the batch.
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/reconnect.txt"
+import hashlib, os, shutil, sys
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.deletion import EligibilityCalculator, ReconnectWorkflow
+from pam.media import MediaService
+from pam.replication import LocalReplicator, ReplicaRepository, ReplicaState, StorageReconciler
+from pam.storage.local import StorageRegistry
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+registry = StorageRegistry(conn)
+replicas = ReplicaRepository(conn)
+reconciler = StorageReconciler(conn, registry=registry, repository=replicas)
+calculator = EligibilityCalculator(conn)
+workflow = ReconnectWorkflow(conn)
+
+problems = []
+
+def register(storage_id, mount, device):
+    conn.execute(
+        "INSERT INTO storage_spaces (storage_id, display_name, storage_type, "
+        "physical_device_id, mount_path, is_available, is_selected, is_verified) "
+        "VALUES (?,?,?,?,?,1,1,1)",
+        (storage_id, storage_id, "local", device, mount),
+    )
+    conn.commit()
+
+# Two spaces on two DIFFERENT physical devices.
+S1 = os.path.join(disk1, "recon_space1")
+S2 = os.path.join(disk2, "recon_space2")
+for d in (S1, S2):
+    os.makedirs(d, exist_ok=True)
+register("fs:recon-space-1", S1, "recon-disk-a")
+register("fs:recon-space-2", S2, "recon-disk-b")
+
+# Two media items, so the confirmation covers a batch of more than one.
+media_ids = []
+sources = []
+for index in range(2):
+    src_dir = os.path.join(source, "reconnect")
+    os.makedirs(src_dir, exist_ok=True)
+    path = os.path.join(src_dir, "reconnect_%d.jpg" % index)
+    content = os.urandom(16 * 1024) + ("step12-%d" % index).encode()
+    with open(path, "wb") as f:
+        f.write(content)
+    digest = hashlib.sha256(content).hexdigest()
+    media, _ = MediaService(conn).register_file(path, digest)
+    media_ids.append(media.media_id)
+    sources.append(path)
+
+    batch = LocalReplicator(conn, registry=registry).replicate(
+        media, source_path=path,
+        spaces=[registry.get("fs:recon-space-1"), registry.get("fs:recon-space-2")],
+    )
+    if not batch.all_verified:
+        problems.append("the initial copies were not both verified")
+
+print("== before the disconnect ==")
+for media_id in media_ids:
+    result = calculator.evaluate(media_id)
+    print("  %s eligible=%s count=%d" % (media_id[:12], result.is_eligible,
+                                          result.independent_verified_count))
+    if not result.is_eligible:
+        problems.append("an item with two verified copies was not eligible")
+
+print("\n== the device goes away ==")
+report = reconciler.disconnect("fs:recon-space-1", detail="device unplugged")
+print("outcome:", report.outcome.value, "marked missing:", report.replicas_marked_missing)
+if report.replicas_marked_missing != 2:
+    problems.append("expected 2 replicas to be marked missing, got %d"
+                    % report.replicas_marked_missing)
+
+for media_id in media_ids:
+    stored = [r for r in replicas.list_for_media(media_id)
+              if r.storage_id == "fs:recon-space-1"]
+    if stored and stored[0].state is not ReplicaState.MISSING:
+        problems.append("a replica on the absent device is not marked missing")
+    result = calculator.evaluate(media_id)
+    print("  %s eligible=%s count=%d" % (media_id[:12], result.is_eligible,
+                                          result.independent_verified_count))
+    if result.is_eligible:
+        problems.append("an item with a missing copy was still eligible")
+
+own_candidates = [
+    c for c in workflow.deletion.candidates() if c.media_id in media_ids
+]
+if own_candidates:
+    problems.append("a candidate was offered while a device was absent")
+else:
+    print("no candidates while a device was absent: OK")
+
+print("\n== the device comes back ==")
+report = reconciler.reconnect("fs:recon-space-1")
+print("outcome:", report.outcome.value, "checked:", report.checked,
+      "verified:", report.verified)
+if report.checked != 2:
+    problems.append("expected 2 replicas to be re-checked, got %d" % report.checked)
+if report.verified != 2:
+    problems.append("expected 2 replicas to be re-verified, got %d" % report.verified)
+
+for media_id in media_ids:
+    stored = [r for r in replicas.list_for_media(media_id)
+              if r.storage_id == "fs:recon-space-1"]
+    if stored and stored[0].state is not ReplicaState.VERIFIED:
+        problems.append("a replica was not verified again after the reconnect")
+    if not calculator.evaluate(media_id).is_eligible:
+        problems.append("an item did not become eligible again after the reconnect")
+
+print("\n== ONE confirmation for the batch ==")
+decision = workflow.prepare(["fs:recon-space-1"], before=set())
+own = [c for c in decision.candidates if c.media_id in media_ids]
+print(decision.prompt)
+print("candidates in the decision:", len(own))
+if len(own) != 2:
+    problems.append("expected one decision covering 2 files, got %d" % len(own))
+# One prompt, not one per file.
+if decision.prompt.count("Delete all of these source files now?") != 1:
+    problems.append("the batch was split into more than one prompt")
+
+print("\n== declining the batch deletes nothing ==")
+outcome = workflow.confirm(decision, confirmed=False)
+print("outcome:", outcome)
+for path in sources:
+    if not os.path.exists(path):
+        problems.append("a source was deleted after the user declined")
+if outcome is not None:
+    problems.append("declining still produced a deletion outcome")
+if outcome is not None:
+    problems.append("declining still produced a deletion outcome")
+
+print("\n== confirming the batch ==")
+decision = workflow.prepare(["fs:recon-space-1"], before=set())
+outcome = workflow.confirm(decision, confirmed=True)
+print(outcome.summary())
+deleted = [r for r in (outcome.results if outcome else []) if r.media_id in media_ids]
+if outcome is None or len(deleted) != 2:
+    problems.append("the confirmed batch did not delete both sources")
+for path in sources:
+    if os.path.exists(path):
+        problems.append("a source was not deleted after confirmation")
+
+# The verified copies must have survived.
+for media_id in media_ids:
+    if replicas.count_verified(media_id) != 2:
+        problems.append("a verified copy was lost during the reconnect deletion")
+    for r in replicas.list_for_media(media_id):
+        if not os.path.exists(r.replica_path):
+            problems.append("a replica file is missing after the deletion")
+
+print("\n== a damaged copy comes back corrupted, not verified ==")
+# Repeat with a third item, and damage the copy while the device is away.
+src_dir = os.path.join(source, "reconnect")
+path = os.path.join(src_dir, "damaged.jpg")
+content = os.urandom(16 * 1024) + b"step12-damaged"
+with open(path, "wb") as f:
+    f.write(content)
+media, _ = MediaService(conn).register_file(path, hashlib.sha256(content).hexdigest())
+LocalReplicator(conn, registry=registry).replicate(
+    media, source_path=path,
+    spaces=[registry.get("fs:recon-space-1"), registry.get("fs:recon-space-2")],
+)
+reconciler.disconnect("fs:recon-space-1")
+stored = [r for r in replicas.list_for_media(media.media_id)
+          if r.storage_id == "fs:recon-space-1"][0]
+with open(stored.replica_path, "wb") as f:
+    f.write(b"damaged while the disk was away")
+
+report = reconciler.reconnect("fs:recon-space-1")
+print("checked:", report.checked, "verified:", report.verified,
+      "corrupted:", report.corrupted)
+after = [r for r in replicas.list_for_media(media.media_id)
+         if r.storage_id == "fs:recon-space-1"][0]
+print("state after reconnect:", after.state.value)
+if after.state is not ReplicaState.CORRUPTED:
+    problems.append("the damaged replica is not marked corrupted")
+else:
+    print("the damaged replica is marked corrupted: OK")
+if calculator.evaluate(media.media_id).is_eligible:
+    problems.append("a damaged copy still made the source eligible")
+
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("RECONNECT RESULT: FAIL")
+    sys.exit(1)
+print("RECONNECT RESULT: PASS")
+PY
+rc_reconnect=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -1406,7 +1608,8 @@ echo "recovery exit: $rc_recovery"
 echo "ingestion exit: $rc_ingestion"
 echo "replication exit: $rc_replication"
 echo "deletion exit: $rc_deletion"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ]; then
+echo "reconnect exit: $rc_reconnect"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

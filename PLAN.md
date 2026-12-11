@@ -84,7 +84,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can calculate eligibility correctly rejecting same-disk partitions and unverified copies, present candidate list after successful replication, delete source only after user confirmation, and create tombstone record.
   - Tag: [builder]
 
-- [ ] Step 12: Missing replica detection and reconnection reconciliation
+- [x] Step 12: Missing replica detection and reconnection reconciliation
   - Files: `src/pam/replication/reconciliation.py`, `src/pam/deletion/reconnect.py`
   - Do: Implement storage reconciliation that detects when a device becomes unavailable and marks its replicas as missing not verified. When storage reconnects, scan for previously missing replicas and verify them. After reconnect verification, re-calculate deletion eligibility. Present one Yes or No confirmation for reconnect-triggered deletion batch rather than per-file prompts.
   - Done when: Disconnecting a storage device marks its replicas missing, reconnecting rescans and verifies, and user receives single confirmation prompt for newly eligible deletions.

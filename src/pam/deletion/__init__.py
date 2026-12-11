@@ -10,10 +10,10 @@ from pam.deletion.eligibility import (
 from pam.deletion.workflow import (
     ConfirmationRequired,
     DeletionOutcome,
-    DeletionResult,
     DeletionStatus,
     DeletionWorkflow,
 )
+from pam.deletion.reconnect import ReconnectDecision, ReconnectWorkflow
 
 __all__ = [
     "ConfirmationRequired",
@@ -26,4 +26,6 @@ __all__ = [
     "EligibilityReport",
     "EligibilityResult",
     "EligibilityStatus",
+    "ReconnectDecision",
+    "ReconnectWorkflow",
 ]
