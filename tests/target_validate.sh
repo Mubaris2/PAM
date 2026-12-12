@@ -2295,6 +2295,159 @@ print("GROUPS RESULT: PASS")
 PY
 rc_groups=${PIPESTATUS[0]}
 
+section "THUMBNAILS"
+# Thumbnails on the real machine: a JPEG gets a 128px WebP thumbnail, a
+# video gets its first frame, results are cached by media id and size, and
+# nothing is generated until something asks for it.
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/thumbnails.txt"
+import hashlib, os, shutil, subprocess, sys
+from pathlib import Path
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.media import MediaService
+from pam.thumbnails import (
+    PORTRAIT_SIZE,
+    ThumbnailCache,
+    ThumbnailGenerator,
+    ThumbnailService,
+    ThumbnailStatus,
+)
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+
+problems = []
+work = Path(config.cache_dir) / "thumbnail-check"
+if work.exists():
+    shutil.rmtree(work)
+work.mkdir(parents=True, exist_ok=True)
+
+# -- a real JPEG ---------------------------------------------------------
+from PIL import Image
+
+photo = work / "photo.jpg"
+Image.new("RGB", (640, 480), "red").save(photo, format="JPEG")
+
+cache = ThumbnailCache(work / "cache")
+generator = ThumbnailGenerator(cache)
+
+print("== a JPEG gets a 128px thumbnail ==")
+thumbnail = generator.generate("media-thumb-1", photo, PORTRAIT_SIZE)
+print("status:", thumbnail.status.value)
+print("path:", thumbnail.path)
+if thumbnail.status is not ThumbnailStatus.CREATED:
+    problems.append("the image thumbnail was not created")
+if thumbnail.path is None or not thumbnail.path.exists():
+    problems.append("the thumbnail file is missing")
+with Image.open(thumbnail.path) as image:
+    print("format:", image.format, "size:", image.size)
+    if image.format != "WEBP":
+        problems.append("the thumbnail is not a WebP")
+    if max(image.size) != PORTRAIT_SIZE:
+        problems.append("the thumbnail is not 128px on the long edge")
+    if abs((image.size[0] / image.size[1]) - (640 / 480)) > 0.02:
+        problems.append("the thumbnail was cropped instead of scaled")
+
+print("\n== the thumbnail is cached by media id and size ==")
+second = generator.generate("media-thumb-1", photo, PORTRAIT_SIZE)
+print("second request:", second.status.value)
+if second.status is not ThumbnailStatus.CACHED:
+    problems.append("the cached thumbnail was not reused")
+if not cache.has("media-thumb-1", PORTRAIT_SIZE):
+    problems.append("the thumbnail is not in the cache")
+if cache.has("media-thumb-1", 256):
+    problems.append("a different size was treated as the same entry")
+if cache.has("media-thumb-2", PORTRAIT_SIZE):
+    problems.append("a different media id was treated as the same entry")
+
+print("\n== an unreadable file is reported, not guessed ==")
+broken = work / "broken.jpg"
+broken.write_bytes(b"this is not an image")
+bad = generator.generate("media-thumb-3", broken, PORTRAIT_SIZE)
+print("status:", bad.status.value, "detail:", bad.detail)
+if bad.status is not ThumbnailStatus.UNAVAILABLE:
+    problems.append("an unreadable file was not reported as unavailable")
+if bad.path is not None:
+    problems.append("an unreadable file produced a thumbnail")
+if cache.has("media-thumb-3", PORTRAIT_SIZE):
+    problems.append("a failed thumbnail was cached")
+
+print("\n== a video gets its first frame ==")
+if shutil.which("ffmpeg") is None:
+    print("ffmpeg is not installed: the video thumbnail cannot be checked here")
+else:
+    clip = work / "clip.mp4"
+    result = subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi",
+         "-i", "color=c=blue:s=320x240:d=1", "-pix_fmt", "yuv420p", "-y", str(clip)],
+        capture_output=True, timeout=180,
+    )
+    if result.returncode != 0:
+        problems.append("ffmpeg could not write the test video")
+    else:
+        video = generator.generate("media-thumb-4", clip, PORTRAIT_SIZE)
+        print("status:", video.status.value)
+        if video.status is not ThumbnailStatus.CREATED:
+            problems.append("the video thumbnail was not created")
+        if video.path is None or not video.path.exists():
+            problems.append("the video thumbnail file is missing")
+        else:
+            with Image.open(video.path) as image:
+                print("format:", image.format, "size:", image.size)
+                if max(image.size) != PORTRAIT_SIZE:
+                    problems.append("the video thumbnail is not 128px")
+                colours = image.convert("RGB").getcolors(maxcolors=1000)
+                print("distinct colours:", len(colours) if colours else "many")
+                if not colours or len(colours) < 2:
+                    problems.append("the video thumbnail is a flat frame, not a real one")
+
+print("\n== thumbnails are made lazily, on demand ==")
+digest = hashlib.sha256(photo.read_bytes()).hexdigest()
+media, _created = MediaService(conn).register_file(str(photo), digest)
+service = ThumbnailService(conn, cache=ThumbnailCache(work / "lazy"))
+print("cached before the request:", service.cache.count())
+request = service.get(media.media_id)
+print("cached after the request:", service.cache.count())
+if service.cache.count() != 1:
+    problems.append("the thumbnail was not made on demand")
+if not request.is_ok:
+    problems.append("the on-demand thumbnail failed")
+again = service.get(media.media_id)
+if again.thumbnail.status is not ThumbnailStatus.CACHED:
+    problems.append("the second on-demand request did not use the cache")
+
+print("\n== thumbnail jobs are queued at Low priority ==")
+from pam.jobs.models import Priority
+from pam.jobs.scheduler import JobScheduler
+
+scheduler = JobScheduler(conn)
+service.scheduler = scheduler
+job_ids = service.queue(["media-thumb-9"])
+job = scheduler.get(job_ids[0])
+print("job:", job.job_type, job.priority.value)
+if job.priority is not Priority.LOW:
+    problems.append("the thumbnail job is not Low priority")
+if job.job_config.get("media_id") != "media-thumb-9":
+    problems.append("the thumbnail job does not carry the media id")
+
+shutil.rmtree(work, ignore_errors=True)
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("THUMBNAILS RESULT: FAIL")
+    sys.exit(1)
+print("THUMBNAILS RESULT: PASS")
+PY
+rc_thumbnails=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -2311,7 +2464,8 @@ echo "tags exit: $rc_tags"
 echo "suggestions exit: $rc_suggestions"
 echo "filtering exit: $rc_filtering"
 echo "groups exit: $rc_groups"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ]; then
+echo "thumbnails exit: $rc_thumbnails"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

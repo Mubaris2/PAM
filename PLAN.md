@@ -120,7 +120,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can create temporary tag group with AND or OR logic, group appears in history, can pin group for reuse, and tag deletion checks dependencies and prompts user before proceeding.
   - Tag: [builder]
 
-- [ ] Step 18: Thumbnail generation with Pillow
+- [x] Step 18: Thumbnail generation with Pillow
   - Files: `src/pam/thumbnails/__init__.py`, `src/pam/thumbnails/generator.py`, `src/pam/thumbnails/cache.py`
   - Do: Implement thumbnail generation using Pillow for images and FFmpeg for video first-frame extraction. Generate 128 pixel thumbnails for portable catalogue and larger adaptive thumbnails for archive browsing. Store thumbnails in XDG cache directory. Implement lazy generation so thumbnails are created on demand. Queue thumbnail jobs at Low priority. Cache thumbnails by media ID and size.
   - Done when: Can generate 128px thumbnail for JPEG image, extract video first frame and generate thumbnail, cache results keyed by media ID, and lazy-load thumbnails during archive browsing.
