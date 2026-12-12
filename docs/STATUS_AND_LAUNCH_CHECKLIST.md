@@ -1,0 +1,268 @@
+# PAM — development status and launch checklist
+
+**Written at:** after Step 19 (Archive browsing UI), before Step 20 (quick search).
+
+This is a working note, not user documentation. It records what has been built,
+what is known to be unfinished, and what has to be done before the application is
+worth launching as a real tool.
+
+---
+
+## 1. What is built and working
+
+21 commits, 761 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–19 of `PLAN.md` are
+done; 18 remain.
+
+| Step | Area | What it does | Where |
+| --- | --- | --- | --- |
+| 1 | Foundation | SQLite schema, migrations, XDG paths, logging | `src/pam/db/`, `src/pam/config.py` |
+| 2 | Storage identity | Filesystem-UUID identity, physical-device grouping, mountinfo-based resolution | `src/pam/storage/` |
+| 3 | Content hashing | SHA-256 logical media identity; duplicates are one item, many replicas | `src/pam/media/hasher.py` |
+| 4 | Replica tracking | Physical copy state machine (`verified` is the only countable state) | `src/pam/replication/` |
+| 5 | Metadata extraction | ExifTool / FFprobe extractors; failures are data, not exceptions | `src/pam/metadata/extractors/` |
+| 6 | Metadata overrides | User corrections layered over extracted base values | `src/pam/metadata/overrides.py` |
+| 7 | Job system | Persistent jobs, priorities, checkpoints, bounded thread pool | `src/pam/jobs/` |
+| 8 | Safe job resumption | Crash recovery that reads the disk, not the job record | `src/pam/jobs/recovery.py` |
+| 9 | Ingestion workflow | Review-before-commit; jobs are created only for accepted items | `src/pam/ingestion/` |
+| 10 | Local replication | Atomic copies to selected spaces, then re-hash to `verified` | `src/pam/replication/local.py` |
+| 11 | Deletion | Two-independent-verified-copies rule, re-checked at the moment of deletion, tombstones | `src/pam/deletion/` |
+| 12 | Missing replicas | Disconnect detection; re-hash on reconnect before returning to `verified` | `src/pam/replication/reconciliation.py` |
+| 13 | Corruption | Integrity scanner isolates corrupted replicas; recovery re-copies and re-verifies | `src/pam/integrity/`, `src/pam/replication/recovery.py` |
+| 14 | Tags | Stable ids, case-insensitive unique names, assignments, autocomplete | `src/pam/tags/` |
+| 15 | Tag suggestions | Metadata → tag candidates; proposals only, nothing is tagged until accepted | `src/pam/metadata/analyzers.py`, `src/pam/tags/suggestions.py` |
+| 16 | Boolean filtering | AND (intersection) and OR (union), count available before fetching | `src/pam/tags/query.py`, `src/pam/tags/filtering.py` |
+| 17 | Tag groups | Structured expressions, temporary/pinned groups, append-only history, dependency checks | `src/pam/tags/expressions.py`, `groups.py`, `history.py` |
+| 18 | Thumbnails | Lazy generation, Pillow images, FFmpeg video first frames, XDG cache | `src/pam/thumbnails/` |
+| 19 | Archive UI | Virtual thumbnail grid, Image/Video filters, conditional preview/bulk panel | `src/pam/ui/` |
+
+### The safety rules are the point
+
+These are implemented and tested, and they are the parts that must not regress:
+
+- A source is never deleted until **two verified copies on independent physical
+  devices** exist. Same-disk partitions count as one device.
+- The rule is **re-checked immediately before each delete**, never trusted from an
+  earlier review.
+- The only replica state that counts is `verified`. `copied_unverified`,
+  `missing`, and `corrupted` never count.
+- A replica on a disconnected space goes `missing` and stops counting.
+- On reconnect, every missing replica is **re-hashed against the real bytes**.
+  Only an exact match returns it to `verified`; a damaged file comes back
+  `corrupted`.
+- Copies are atomic (`.pam-partial` → `fsync` → rename) and never overwrite.
+- Ingestion is review-before-commit: skipped and pending items are never
+  candidates, and re-discovery never overwrites an earlier decision.
+- Recovery reads the disk, not the job record. Destructive jobs are never
+  replayed automatically.
+
+### The five UI sections that do not exist yet
+
+Only **Archive** is built. The other five navigation entries are present but
+**disabled**, so the navigation is honest about what is finished rather than
+hiding it.
+
+---
+
+## 2. What is *not* built yet
+
+Steps 20–37 of `PLAN.md` are all still open. In rough order of how much they
+matter for a usable application:
+
+| Step | Missing piece | Consequence if you launch without it |
+| --- | --- | --- |
+| 20 | Quick search | No text search in the Archive section at all |
+| 21 | Advanced Search section | The Search navigation entry is disabled; no ranges, no query builder |
+| 22 | Ingestion UI | **You cannot add photos to PAM from the GUI.** The engine exists (`src/pam/ingestion/`) but there is no screen for it |
+| 23 | Optical media | CD/DVD imaging fallback is not available |
+| 24 | Extractor management | No screen to enable/disable extractors or re-extract |
+| 25 | Storage UI | **You cannot register a second disk from the GUI.** The engine exists but there is no screen for it |
+| 26 | Cloud via rclone | Cloud storage is entirely absent; `rclone` is not installed here either |
+| 27 | Bandwidth management | No global internet budget |
+| 28 | Deletion UI | **You cannot delete from the GUI.** The engine exists; the confirmation screen does not |
+| 29 | Recovery UI | No screen to re-copy from a healthy source |
+| 30 | Catalogue generation | No catalogue export |
+| 31 | Portable catalogue | **No encrypted portable catalogue.** This is a confirmed v1 requirement |
+| 32 | Settings panel | No settings screen; quick-search fields are not configurable yet |
+| 33 | Navigation polish | Section routing, last-section persistence, visual indicator |
+| 34 | Job monitor | **No screen to see job progress or logs.** Jobs run but are invisible |
+| 35 | Desktop notifications | No notifications |
+| 36 | Packaging | No install script, no Mint test environment, no CI |
+| 37 | Integration tests + report | No end-to-end acceptance suite |
+
+### The three blockers for a real launch
+
+1. **No way to get media in, out, or onto a second disk from the UI.**
+   Steps 22, 25 and 28. The logic underneath is written and tested, but a user
+   cannot reach it. Today the only way to use PAM is the Python API or the
+   target-validation script.
+2. **No portable catalogue (Step 31).** The specification calls this
+   confirmed-for-v1 and says explicitly not to downgrade it to post-v1. The
+   128px WebP thumbnails it needs already exist from Step 18.
+3. **No job monitor (Step 34).** If anything goes wrong during a long
+   replication, the user has no way to see what happened. The job log is on
+   disk, but nothing surfaces it.
+
+---
+
+## 3. Things to take care of before launching
+
+### 3.1 External tools — check these on the target machine
+
+PAM never installs system packages. It detects what is there and reports what is
+missing, so this is a checklist for the **host**, not for PAM.
+
+#### Python packages
+
+These install from `pip` into the venv and are handled by
+`./venv/bin/python -m pip install -e .`:
+
+| Package | Minimum | Version verified here |
+| --- | --- | --- |
+| Python | 3.10 | 3.14.10 |
+| PySide6 | 6.5 | 6.12.1 |
+| Pillow | 10.0 | 13.0.0 |
+| cryptography | 41.0 | 51.0.1 |
+| pytest (dev extra) | 7.4 | 9.2.0 |
+
+Note: Python 3.14 is newer than the project's stated floor of 3.10, and the
+target is Mint, which ships an older Python. **Check that the Mint machine's
+Python is 3.10 or newer**, and that PySide6 has a wheel for it.
+
+#### System tools
+
+Installed with the system package manager on the Mint machine, e.g.
+`sudo apt install libimage-exiftool-perl` — *you* run that, not PAM. Never use
+sudo from within PAM or its scripts.
+
+| Tool | Needed for | Status on this dev machine |
+| --- | --- | --- |
+| `ffprobe` (9.1) | Video metadata | present |
+| `ffmpeg` (9.1) | Video first-frame thumbnails | present |
+| `exiftool` | **Image metadata — the main one** | **missing** |
+| `rclone` | Cloud storage (Step 26) | **missing** |
+| `ddrescue` | Optical-media imaging (Step 23) | **missing** |
+
+**What happens without ExifTool:** images still ingest, hash, replicate and
+thumbnail correctly. Only the *metadata* for images is missing, so quick search
+and advanced search have nothing to match against for photos. Video metadata
+still works through FFprobe. So ExifTool is not a blocker for testing
+replication and deletion safety, but it is a blocker for testing search.
+
+### 3.2 Two physical disks are required to test the safety rules
+
+This is the single most important thing to arrange before a real launch.
+
+The two-copy rule counts **distinct physical devices**. On this development
+machine there is exactly one (`nvme0n1`), so the rule cannot be exercised on
+real hardware — the unit tests prove it with an injected topology instead. On
+the Mint target you need:
+
+- At least **two distinct physical disks** (not two partitions of one disk).
+- Both formatted **ext4** (the target platform; the dev box's NTFS and btrfs
+  subvolumes are not representative).
+- Enough free space for a full copy of the test archive on each.
+
+`tests/target_validate.sh` expects `$DISK1` and `$DISK2` and will report
+whether they are genuinely different devices. If it says they share a physical
+device, the deletion section's results are meaningless.
+
+### 3.3 The target validation script
+
+```fish
+bash tests/target_validate.sh
+```
+
+It is the acceptance gate for the hardware. It creates its own throwaway XDG
+tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
+`tests/target-report/` (gitignored). The final report is copied back into
+`tests/TARGET_REPORT.md`.
+
+At the moment it has 19 substantive sections (plus a header and a result
+summary), all passing here. It is expected to be run again on Mint after each
+remaining step, and its sections are extended with every step.
+
+### 3.4 Running the application as it stands
+
+```fish
+./venv/bin/python -m pam          # prepare the database, headless
+./venv/bin/pam-gui                # open the window
+```
+
+The window opens on the Archive section. The other five entries are visible
+but disabled. Everything else in this document applies to the *engine*; the
+GUI currently exposes only browsing.
+
+### 3.5 Things to know about the code you may want to change
+
+- **`Database.connect` collides with `QObject.connect`.** Any Qt widget that
+  holds a `Database` must not call `self.database.connect()` — it resolves to
+  Qt's signal method and raises a confusing `TypeError`. The Archive browser
+  stores it as `self.db_connection`.
+- **`LogicalMedia` has no `from_row`.** Use `MediaRepository._to_media(row)`.
+- **The `content_hash` column is UNIQUE.** Identical content can never become
+  two logical items, no matter how the code is written.
+- **SQLite connections are per-thread.** Worker threads must use
+  `Database.thread_connect()`.
+- **`SCHEMA_VERSION` is 2.** Step 17 added migration
+  `002_tag_group_history.sql`; the Step 1 migration tests now expect both
+  migrations.
+- **`AppConfig.save()` writes only a few keys** (`app_name`, `log_level`,
+  `worker_thread_limit`). Step 32 replaces this with a proper settings system,
+  so anything written to `settings.json` today will need migrating.
+
+### 3.6 Running the tests
+
+```fish
+./venv/bin/pytest tests/ -q                          # 761 tests
+QT_QPA_PLATFORM=offscreen ./venv/bin/pytest tests/ -q # if Qt complains
+```
+
+The UI tests set `QT_QPA_PLATFORM=offscreen` themselves, so no display is
+needed. `pytest` is in the `dev` extra.
+
+---
+
+## 4. Recommended order of work from here
+
+1. **Step 20–22** — quick search, advanced search, and the ingestion UI. These
+   make the application *usable*: without ingestion there is nothing to browse.
+2. **Step 25 and 28** — storage and deletion UIs. These make the safety rules
+   *reachable*, which is the whole point of the project.
+3. **Step 34** — the job monitor. Without it, every long operation is opaque.
+4. **Step 31** — the portable catalogue, because the specification refuses to
+   let it slip.
+5. Steps 23, 24, 26, 27, 29, 30, 32, 33, 35 as they become relevant.
+6. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
+   These should be done *last*, when the feature set has stopped moving.
+
+---
+
+## 5. Open decisions
+
+The specification leaves some things as implementation-level open decisions.
+These have been decided as noted; revisit them if the choices turn out wrong.
+
+| Decision | Choice | Where |
+| --- | --- | --- |
+| `storage_id` vs `physical_device_id` | Filesystem UUID survives remounts; physical device drives independence. Never mix them | Step 2 |
+| Metadata layering | Extracted base + user overrides, merged read-only; an override never rewrites the base | Steps 5–6 |
+| Tag identity | Stable id survives renaming; name is unique and case-insensitive | Step 14 |
+| Filter failure direction | AND with an unknown tag returns nothing rather than dropping it — failing toward too few results, not too many | Step 16 |
+| Group expressions | Stored as structured data, never rewritten when a tag is deleted; the group is reported `broken` instead | Step 17 |
+| Thumbnail failures | Reported as `unavailable`; no empty file is ever cached | Step 18 |
+| Preview panel | Hidden with no selection; bulk panel for multiple selection | Step 19 |
+| Tag deletion | Dependency report shown *before* deletion; the expression is left byte-for-byte intact | Step 17 |
+
+---
+
+## 6. Where to look
+
+| File | What is in it |
+| --- | --- |
+| `PLAN.md` | The 37 steps and their status |
+| `Learning.md` | Why each step was built the way it was, with a "What was built" entry per step |
+| `AGENTS.md` | The rules an agent must follow when working in this repository |
+| `PAM_Consolidated_Specification.md` | The source of truth |
+| `tests/target_validate.sh` | The hardware acceptance gate |
+| `tests/TARGET_REPORT.md` | Where the results from the Mint machine are collected |

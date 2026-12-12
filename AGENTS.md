@@ -20,6 +20,7 @@ Desktop application for preserving and organizing personal photo/video archives 
 - `src/pam/jobs/` persistent job system: `models.py` (Priority, JobState, worker limit), `checkpoint.py`, `scheduler.py` (only writer of `jobs`), `worker.py` (thread pool + `JobContext`), `reconciliation.py` (`Reconciler`, checks the filesystem), `recovery.py` (`RecoveryManager`, applies decisions)
 - `src/pam/catalogue/`, `src/pam/thumbnails/` (`cache.py` = keyed files in XDG cache, `generator.py` = Pillow images + FFmpeg video first frame, `service.py` = on-demand generation + Low-priority jobs), `src/pam/ui/` (`main_window.py` = six sections in order, unbuilt ones disabled not hidden; `archive/` = `thumbnail_grid.py` virtual grid, `browser.py` controller + Image/Video filter, `preview_panel.py` conditional right panel)
 - `tests/`: pytest suite; `tests/target_validate.sh` runs on real Mint hardware
+- `docs/STATUS_AND_LAUNCH_CHECKLIST.md`: what is built, what is missing, and what to check before launching
 
 ## Commands
 - **Setup**: `python -m venv venv && ./venv/bin/python -m pip install -e .`
