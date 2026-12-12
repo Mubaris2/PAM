@@ -138,7 +138,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Quick search input filters archive by text match, results appear in thumbnail grid, and settings panel allows selecting which metadata fields are searchable.
   - Tag: [builder]
 
-- [ ] Step 21: Advanced Search panel with ranges and Boolean logic
+- [x] Step 21: Advanced Search panel with ranges and Boolean logic
   - Files: `src/pam/ui/search/__init__.py`, `src/pam/ui/search/panel.py`, `src/pam/ui/search/query_builder.py`, `src/pam/search/advanced.py`
   - Do: Implement dedicated Search section with image-focused advanced query builder. Support tag Boolean logic using tag groups. Support range queries for date, file size, resolution, and duration. Build complex queries combining multiple criteria. Display results in thumbnail grid matching Archive section layout. Query can be saved as reusable filter.
   - Done when: Search section provides query builder with tag logic and ranges, executes complex queries combining multiple criteria, and displays results in thumbnail grid.

@@ -2757,6 +2757,221 @@ print("QUICK_SEARCH RESULT: PASS")
 PY
 rc_quick_search=${PIPESTATUS[0]}
 
+section "SEARCH"
+# The advanced Search section: an image-focused query builder with tag
+# Boolean logic, ranges over date, size, resolution and duration, and
+# saved queries. Criteria are combined with AND, and the results appear
+# in a grid that matches the Archive layout.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/search.txt"
+import hashlib, sys
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.media import MediaService
+from pam.metadata.models import (
+    VALUE_NUMBER,
+    VALUE_TEXT,
+    ExtractionResult,
+    ExtractorStatus,
+    FieldValue,
+)
+from pam.metadata.store import MetadataStore
+from pam.search.advanced import (
+    AdvancedQuery,
+    AdvancedSearchService,
+    RangeCriterion,
+    SavedSearchService,
+)
+from pam.tags.expressions import TagExpression
+from pam.tags.repository import TagRepository
+from pam.ui.search.panel import SearchPanel
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+
+problems = []
+app = QApplication.instance() or QApplication([])
+
+service = MediaService(conn)
+store = MetadataStore(conn)
+repository = TagRepository(conn)
+seeded = []
+
+for index, size in enumerate((1000, 9000)):
+    path = Path(source) / f"adv_{index}.jpg"
+    if not path.exists():
+        path.write_bytes(bytes([index + 90]) * 1000)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    media, _created = service.register_file(str(path), digest)
+    conn.execute(
+        "UPDATE logical_media SET media_type = 'image', size_bytes = ? WHERE media_id = ?",
+        (size, media.media_id),
+    )
+    conn.commit()
+    store.store_result(
+        media.media_id,
+        ExtractionResult(
+            path=str(path),
+            extractor="exiftool",
+            status=ExtractorStatus.OK,
+            media_type="image",
+            fields=[
+                FieldValue("creation_time", "20%02d-05-01T12:00:00Z" % index,
+                           VALUE_TEXT, "exiftool"),
+                FieldValue("width", "4000" if index else "640",
+                           VALUE_NUMBER, "exiftool"),
+                FieldValue("height", "3000" if index else "480",
+                           VALUE_NUMBER, "exiftool"),
+            ],
+        ),
+    )
+    seeded.append(media.media_id)
+print("seeded items:", len(seeded))
+
+old, new = seeded[0], seeded[1]
+own = set(seeded)
+
+# -- a range over the file size -------------------------------------------
+search = AdvancedSearchService(conn)
+result = search.run(
+    AdvancedQuery(ranges=[RangeCriterion.size(5000)], media_types=("image",))
+)
+matched = set(result.media_ids) & own
+print("size range matched:", len(matched), "of ours")
+if len(matched) != 1 or new not in matched:
+    problems.append("the size range matched %d of our items, expected 1" % len(matched))
+
+# -- a range over the resolution ------------------------------------------
+result = search.run(
+    AdvancedQuery(ranges=[RangeCriterion.resolution(2_000_000)], media_types=("image",))
+)
+matched = set(result.media_ids) & own
+print("resolution range matched:", len(matched), "of ours")
+if new not in matched or old in matched:
+    problems.append("the resolution range did not separate our two items")
+
+# -- a range over the date ------------------------------------------------
+result = search.run(
+    AdvancedQuery(ranges=[RangeCriterion.date("2001-01-01")], media_types=("image",))
+)
+matched = set(result.media_ids) & own
+print("date range matched:", len(matched), "of ours")
+if new not in matched or old in matched:
+    problems.append("the date range did not separate our two items")
+
+# -- the tag Boolean logic ------------------------------------------------
+one = repository.create("advsearch one").tag_id
+two = repository.create("advsearch two").tag_id
+repository.assign(new, one)
+
+result = search.run(
+    AdvancedQuery(tag_expression=TagExpression.all_of([one, two]), media_types=("image",))
+)
+if set(result.media_ids) & own:
+    problems.append("the AND logic matched an item that does not carry both tags")
+
+result = search.run(
+    AdvancedQuery(tag_expression=TagExpression.any_of([one, two]), media_types=("image",))
+)
+if new not in set(result.media_ids):
+    problems.append("the OR logic did not match our tagged item")
+
+result = search.run(
+    AdvancedQuery(tag_expression=TagExpression.not_(TagExpression.tag(one)),
+                  media_types=("image",))
+)
+if new in set(result.media_ids) or old not in set(result.media_ids):
+    problems.append("the NOT logic did not complement our tagged item")
+
+# -- the criteria are combined with AND ------------------------------------
+repository.assign(old, one)
+result = search.run(
+    AdvancedQuery(
+        tag_expression=TagExpression.tag(one),
+        ranges=[RangeCriterion.size(5000)],
+        media_types=("image",),
+    )
+)
+matched = set(result.media_ids) & own
+print("tag AND size matched:", len(matched), "of ours")
+if new not in matched or old in matched:
+    problems.append("combining a tag and a size range did not narrow to one item")
+
+# -- a deleted tag must not widen the query --------------------------------
+missing = repository.create("advsearch missing").tag_id
+result = search.run(
+    AdvancedQuery(tag_expression=TagExpression.tag(missing), media_types=("image",))
+)
+if set(result.media_ids) & own:
+    problems.append("a query naming a deleted tag still matched our items")
+
+# -- the query builder and the panel --------------------------------------
+panel = SearchPanel(database=db)
+panel.builder.tag_row.tags_edit.setText("advsearch one")
+panel.builder.size_row.use_minimum.setChecked(True)
+panel.builder.size_row.minimum.setValue(5000)
+panel.run()
+print("the panel reports:", panel.summary.text())
+if len(panel.results()) != 1 or panel.results()[0].media_id != new:
+    problems.append(
+        "the panel returned %d items, expected 1" % len(panel.results())
+    )
+if panel.grid.item_count() != 1:
+    problems.append("the results grid does not hold one item")
+
+# -- a query can be saved and reloaded ------------------------------------
+saved_service = SavedSearchService(conn)
+query = AdvancedQuery(
+    tag_expression=TagExpression.tag(one),
+    ranges=[RangeCriterion.size(5000)],
+    media_types=("image",),
+)
+saved = saved_service.save("advsearch saved", query)
+reloaded = saved_service.get(saved.saved_search_id)
+print("saved query:", reloaded.name)
+if reloaded is None or reloaded.query.ranges[0].minimum != 5000:
+    problems.append("the saved query did not come back intact")
+
+panel.builder.set_query(reloaded.query)
+panel.run()
+if len(panel.results()) != 1 or panel.results()[0].media_id != new:
+    problems.append("reloading the saved query changed the results")
+
+# -- the section is reachable from the navigation -------------------------
+from pam.ui.main_window import MainWindow, READY_SECTIONS, SECTIONS
+
+window = MainWindow()
+if "Search" not in SECTIONS:
+    problems.append("the navigation does not list the Search section")
+if "Search" not in READY_SECTIONS:
+    problems.append("the Search section is not enabled in the navigation")
+if list(SECTIONS) != [
+    "Archive", "Search", "Ingestion", "Deletion", "Catalogue", "Storage"
+]:
+    problems.append("the navigation order does not match the specification")
+
+window.deleteLater()
+panel.deleteLater()
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("SEARCH RESULT: FAIL")
+    sys.exit(1)
+print("SEARCH RESULT: PASS")
+PY
+rc_search=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -2776,7 +2991,8 @@ echo "groups exit: $rc_groups"
 echo "thumbnails exit: $rc_thumbnails"
 echo "ui exit: $rc_ui"
 echo "quick_search exit: $rc_quick_search"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ]; then
+echo "search exit: $rc_search"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

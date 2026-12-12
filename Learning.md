@@ -271,6 +271,10 @@ You learn query builder UI patterns that make complex searches accessible withou
 
 **Check question:** How does the advanced Search panel differ from quick search in the Archive section?
 
+**What was built:** `src/pam/search/advanced.py` holds the engine — an `AdvancedQuery` with a tag condition and four ranges (date, file size, resolution, duration), all combined with AND, plus `SavedSearchService` for reusable queries (new table `saved_searches`, migration 003). The tag condition reuses the Step 17 expression language, so a saved tag group can be dropped straight in. `src/pam/ui/search/query_builder.py` is the builder: a tag row (all / any / none / all-except), four range rows with per-bound checkboxes, and a saved-query list. `src/pam/ui/search/panel.py` is the Search section: builder on the left, thumbnail grid on the right, matching the Archive layout, with the query shown as a sentence before it runs. The Search section is now enabled in the navigation. 60 new tests; the target script gained a SEARCH section.
+
+**Differed from the plan:** the plan named only four files; `src/pam/ui/search/__init__.py` was added to make the package importable, and a migration (`003_saved_searches.sql`) was needed because a saved query has to survive a restart.
+
 ## Step 22: Ingestion UI with per-item inclusion states
 You learn review-before-commit UI patterns that give users control before irreversible operations begin.
 

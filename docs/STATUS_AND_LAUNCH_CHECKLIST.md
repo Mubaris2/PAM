@@ -1,6 +1,6 @@
 # PAM — development status and launch checklist
 
-**Written at:** after Step 20 (configurable quick search).
+**Written at:** after Step 21 (advanced Search panel).
 
 This is a working note, not user documentation. It records what has been built,
 what is known to be unfinished, and what has to be done before the application is
@@ -10,9 +10,9 @@ worth launching as a real tool.
 
 ## 1. What is built and working
 
-22 commits, 809 automated tests, one step per commit. Each step below is
-implemented, has its own tests, and is committed. Steps 1–20 of `PLAN.md` are
-done; 17 remain.
+24 commits, 869 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–21 of `PLAN.md` are
+done; 16 remain.
 
 | Step | Area | What it does | Where |
 | --- | --- | --- | --- |
@@ -36,6 +36,7 @@ done; 17 remain.
 | 18 | Thumbnails | Lazy generation, Pillow images, FFmpeg video first frames, XDG cache | `src/pam/thumbnails/` |
 | 19 | Archive UI | Virtual thumbnail grid, Image/Video filters, conditional preview/bulk panel | `src/pam/ui/` |
 | 20 | Quick search | Debounced text search over configurable metadata fields; the searched-field list is a setting | `src/pam/search/quick.py`, `src/pam/settings/search_fields.py` |
+| 21 | Advanced search | Image-focused query builder: tag Boolean logic, ranges over date/size/resolution/duration, saved queries | `src/pam/search/advanced.py`, `src/pam/ui/search/` |
 
 ### The safety rules are the point
 
@@ -57,22 +58,22 @@ These are implemented and tested, and they are the parts that must not regress:
 - Recovery reads the disk, not the job record. Destructive jobs are never
   replayed automatically.
 
-### The five UI sections that do not exist yet
+### The four UI sections that do not exist yet
 
-Only **Archive** is built. The other five navigation entries are present but
-**disabled**, so the navigation is honest about what is finished rather than
-hiding it.
+**Archive** and **Search** are built. The other four navigation entries are
+present but **disabled**, so the navigation is honest about what is finished
+rather than hiding it.
 
 ---
 
 ## 2. What is *not* built yet
 
-Steps 20–37 of `PLAN.md` were all open when this was first written; Step 20 is
-now done. In rough order of how much they matter for a usable application:
+Steps 20–37 of `PLAN.md` were all open when this was first written; Steps 20
+and 21 are now done. In rough order of how much they matter for a usable
+application:
 
 | Step | Missing piece | Consequence if you launch without it |
 | --- | --- | --- |
-| 21 | Advanced Search section | The Search navigation entry is disabled; no ranges, no query builder |
 | 22 | Ingestion UI | **You cannot add photos to PAM from the GUI.** The engine exists (`src/pam/ingestion/`) but there is no screen for it |
 | 23 | Optical media | CD/DVD imaging fallback is not available |
 | 24 | Extractor management | No screen to enable/disable extractors or re-extract |
@@ -178,7 +179,7 @@ tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
 `tests/target-report/` (gitignored). The final report is copied back into
 `tests/TARGET_REPORT.md`.
 
-At the moment it has 20 substantive sections (plus a header and a result
+At the moment it has 21 substantive sections (plus a header and a result
 summary), all passing here. It is expected to be run again on Mint after each
 remaining step, and its sections are extended with every step.
 
@@ -204,9 +205,9 @@ GUI currently exposes only browsing.
   two logical items, no matter how the code is written.
 - **SQLite connections are per-thread.** Worker threads must use
   `Database.thread_connect()`.
-- **`SCHEMA_VERSION` is 2.** Step 17 added migration
-  `002_tag_group_history.sql`; the Step 1 migration tests now expect both
-  migrations.
+- **`SCHEMA_VERSION` is 3.** Step 17 added migration
+  `002_tag_group_history.sql`; Step 21 added `003_saved_searches.sql`; the
+  Step 1 migration tests now expect all three.
 - **`AppConfig.save()` writes only a few keys** (`app_name`, `log_level`,
   `worker_thread_limit`). Step 32 replaces this with a proper settings system,
   so anything written to `settings.json` today will need migrating.
@@ -214,7 +215,7 @@ GUI currently exposes only browsing.
 ### 3.6 Running the tests
 
 ```fish
-./venv/bin/pytest tests/ -q                          # 809 tests
+./venv/bin/pytest tests/ -q                          # 869 tests
 QT_QPA_PLATFORM=offscreen ./venv/bin/pytest tests/ -q # if Qt complains
 ```
 
@@ -225,8 +226,8 @@ needed. `pytest` is in the `dev` extra.
 
 ## 4. Recommended order of work from here
 
-1. **Steps 21–22** — advanced search and the ingestion UI. These make the
-   application *usable*: without ingestion there is nothing to browse.
+1. **Step 22** — the ingestion UI. This makes the application *usable*: without
+   ingestion there is nothing to browse.
 2. **Step 25 and 28** — storage and deletion UIs. These make the safety rules
    *reachable*, which is the whole point of the project.
 3. **Step 34** — the job monitor. Without it, every long operation is opaque.
@@ -253,6 +254,7 @@ These have been decided as noted; revisit them if the choices turn out wrong.
 | Thumbnail failures | Reported as `unavailable`; no empty file is ever cached | Step 18 |
 | Preview panel | Hidden with no selection; bulk panel for multiple selection | Step 19 |
 | Quick search | Reads the *effective* metadata (base + overrides), not the raw base; the file's name is always searched; the field list is a setting, not a constant | Step 20 |
+| Advanced search | Criteria combined with AND; a criterion that cannot be evaluated matches nothing rather than being dropped; ranges read the effective metadata; the tag condition reuses the Step 17 expression language | Step 21 |
 | Tag deletion | Dependency report shown *before* deletion; the expression is left byte-for-byte intact | Step 17 |
 
 ---

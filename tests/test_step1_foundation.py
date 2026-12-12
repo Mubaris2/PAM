@@ -31,6 +31,7 @@ EXPECTED_TABLES = {
     "tombstones",
     "ingestion_sources",
     "ingestion_items",
+    "saved_searches",
 }
 
 
@@ -58,7 +59,7 @@ class TestMigrations:
             second = db.migrate()
         finally:
             db.close()
-        assert first == ["001_initial", "002_tag_group_history"]
+        assert first == ["001_initial", "002_tag_group_history", "003_saved_searches"]
         assert second == []
 
     def test_migrate_records_version_and_name(self, tmp_path: Path) -> None:
@@ -72,7 +73,7 @@ class TestMigrations:
         finally:
             db.close()
         assert [(row["version"], row["name"]) for row in rows] == [
-            (1, "initial"), (SCHEMA_VERSION, "tag_group_history")
+            (1, "initial"), (2, "tag_group_history"), (SCHEMA_VERSION, "saved_searches")
         ]
 
     def test_migrate_creates_parent_directories(self, tmp_path: Path) -> None:

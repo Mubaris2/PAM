@@ -4,8 +4,8 @@ The navigation order is fixed by the specification, so it is a plain
 list rather than something clever: Archive, Search, Ingestion,
 Deletion, Catalogue, Storage.
 
-Sections other than Archive are placeholders. They are shown as
-disabled rather than hidden, because a navigation that silently drops
+Sections other than Archive and Search are placeholders. They are shown
+as disabled rather than hidden, because a navigation that silently drops
 things looks broken rather than unfinished.
 """
 
@@ -24,8 +24,8 @@ from PySide6.QtWidgets import (
 )
 
 
-#: The sections in the agreed order. Only the Archive section is
-#: implemented; the rest are placeholders.
+#: The sections in the agreed order. Only the Archive and Search
+#: sections are implemented; the rest are placeholders.
 SECTIONS: tuple[str, ...] = (
     "Archive",
     "Search",
@@ -36,7 +36,7 @@ SECTIONS: tuple[str, ...] = (
 )
 
 #: The section that has a real implementation.
-READY_SECTIONS: frozenset[str] = frozenset({"Archive"})
+READY_SECTIONS: frozenset[str] = frozenset({"Archive", "Search"})
 
 
 class MainWindow(QMainWindow):
@@ -59,10 +59,14 @@ class MainWindow(QMainWindow):
 
         self.pages = QStackedWidget()
         for name in SECTIONS:
-            if name in READY_SECTIONS:
+            if name == "Archive":
                 from pam.ui.archive.browser import ArchiveBrowser
 
                 self.pages.addWidget(ArchiveBrowser(parent=self))
+            elif name == "Search":
+                from pam.ui.search.panel import SearchPanel
+
+                self.pages.addWidget(SearchPanel(parent=self))
             else:
                 self.pages.addWidget(_placeholder(name))
 

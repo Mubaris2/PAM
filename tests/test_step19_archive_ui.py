@@ -463,10 +463,11 @@ class TestMainWindow:
         monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
         window = MainWindow()
 
+        built = {"Archive", "Search"}
         for row in range(window.nav.count()):
             item = window.nav.item(row)
             enabled = bool(item.flags() & Qt.ItemIsEnabled)
-            if window.nav.item(row).text() == "Archive":
+            if window.nav.item(row).text() in built:
                 assert enabled
             else:
                 assert not enabled
