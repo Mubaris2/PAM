@@ -293,6 +293,10 @@ You learn progressive fallback strategies where fast methods are tried first and
 
 **Check question:** Why use ddrescue for imaging instead of a simple `dd` command?
 
+**What was built:** `src/pam/ingestion/imaging.py` wraps `ddrescue` — it parses the tool's progress and summary lines, runs it with `-f -r` so the good sectors are read first and the bad ones are retried, and writes a recovery log. It also holds `ImageExtractor`, which takes the files out of an image with `bsdtar`, `xorriso` or `7z` (the first one that is installed). `src/pam/ingestion/optical.py` holds the workflow: `OpticalMediaDetector` finds optical drives from `/sys/block`, `OpticalIngestor` tries the direct read first and falls back to imaging when the read fails or is unreliable, and `OpticalExtractionReport` keeps the distinction the specification asks for — direct files, image-recovered files, and unreadable portions. `src/pam/ui/ingestion/optical_panel.py` is the UI: a disc list, an imaging progress bar, three separate lists (read directly / recovered from the image / what could not be read), and an "always image" checkbox. The panel is the second tab of the Ingestion section, and recovered files join the ordinary review grid. 40 new tests; the target script gained an OPTICAL section.
+
+**Differed from the plan:** the plan named three files; `src/pam/ui/ingestion/optical_panel.py` was built as specified but the panel was also wired into the Ingestion section as a tab, because a disc is a different kind of source and does not fit the folder workflow. The imaging itself could not be exercised for real here — `ddrescue` is not installed on this machine and there is no optical drive — so the target script checks the tool's absence is reported honestly and notes what it could not test.
+
 ## Step 24: Metadata extractor management UI
 You learn how to build management interfaces for modular components and how to handle unavailable dependencies gracefully.
 

@@ -3126,6 +3126,150 @@ print("INGESTION_UI RESULT: PASS")
 PY
 rc_ingestion_ui=${PIPESTATUS[0]}
 
+section "OPTICAL"
+# Optical media: direct extraction first, ddrescue imaging as the
+# fallback. This section needs ddrescue and, for the real thing, a
+# disc. Without them it checks what it can and says what is missing.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/optical.txt"
+import shutil
+import sys
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+from pam.ingestion.imaging import (
+    DdrescueImager,
+    ImageExtractor,
+    ImagingStatus,
+    parse_bad_sectors,
+    parse_final_summary,
+    parse_progress,
+)
+from pam.ingestion.optical import (
+    ExtractionMethod,
+    OpticalIngestor,
+    OpticalMedia,
+    OpticalMediaDetector,
+    OpticalMediaKind,
+)
+from pam.ui.ingestion.optical_panel import OpticalPanel
+
+source = sys.argv[1]
+
+problems = []
+notes = []
+app = QApplication.instance() or QApplication([])
+
+# -- the output of ddrescue is read, not guessed --------------------------
+copied, total, percent = parse_progress(
+    "    2048kB copied at 1024kB/s, 2048kB/2048kB (100%)"
+)
+if copied != 2048 * 1024 or total != 2048 * 1024 or percent != 100:
+    problems.append("the ddrescue progress line was not read correctly")
+print("progress line read:", copied, total, percent)
+
+if parse_bad_sectors("     2048 bad blocks") != 2048:
+    problems.append("the bad sector count was not read correctly")
+
+copied, errors = parse_final_summary("1024kB copied, 3 errors")
+if errors != 3:
+    problems.append("the ddrescue summary was not read correctly")
+print("summary line read:", copied, "errors:", errors)
+
+# -- the tool is used only when it is there -------------------------------
+imager = DdrescueImager()
+print("ddrescue installed:", imager.is_available())
+if not imager.is_available():
+    notes.append(
+        "ddrescue is not installed, so the imaging fallback could not be "
+        "exercised for real (Mint package: ddrescue)"
+    )
+    result = imager.image("/dev/sr0", "/tmp/pam-optical-test.img")
+    if result.status is not ImagingStatus.UNAVAILABLE:
+        problems.append("the imager did not report the missing tool")
+    if result.is_usable:
+        problems.append("a missing ddrescue still produced a usable image")
+
+# -- detection ----------------------------------------------------------
+detector = OpticalMediaDetector()
+discs = detector.detect()
+print("optical media found:", len(discs))
+for disc in discs:
+    print("  -", disc.name, disc.kind.value, "mounted:", disc.is_mounted)
+if not discs:
+    notes.append(
+        "no optical drive was found, so the direct read could not be "
+        "exercised for real"
+    )
+
+# -- the direct read of a mounted disc ----------------------------------
+if discs:
+    disc = discs[0]
+    ingestor = OpticalIngestor(imager=imager)
+    work = Path(source) / "optical_work"
+    work.mkdir(parents=True, exist_ok=True)
+    report = ingestor.ingest(disc, work)
+    print("method:", report.method.value)
+    print("report:", report.describe())
+    print("direct files:", len(report.direct_files))
+    print("image files:", len(report.image_files))
+    if report.method is ExtractionMethod.DIRECT:
+        if not report.direct_files:
+            problems.append("a direct read reported success with no files")
+    elif report.method is ExtractionMethod.IMAGE:
+        if not report.image_files:
+            problems.append("an imaged read reported success with no files")
+        if not report.unreadable and report.image is not None \
+                and report.image.bad_sectors == 0:
+            notes.append("the disc was imaged but no sectors were bad")
+    else:
+        if report.errors:
+            notes.append("the disc could not be read: %s" % report.errors[0])
+        else:
+            problems.append("the disc could not be read and no reason was given")
+
+    # -- the panel shows the same story ---------------------------------
+    panel = OpticalPanel(detector=detector)
+    panel.show_report(report)
+    print("panel says:", panel.status.text())
+    if report.direct_files and panel.direct_list.count() != len(report.direct_files):
+        problems.append("the panel did not list the directly read files")
+    if report.image_files and panel.image_list.count() != len(report.image_files):
+        problems.append("the panel did not list the recovered files")
+
+# -- the panel is in the Ingestion section -------------------------------
+from pam.ui.ingestion.panel import IngestionPanel
+from pam.db.schema import Database
+from pam.config import AppConfig
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+panel2 = IngestionPanel(database=db)
+if panel2.tabs.count() != 2:
+    problems.append("the Ingestion section does not have an optical tab")
+if panel2.tabs.tabText(1) != "Optical disc":
+    problems.append("the optical tab is not named as expected")
+
+panel2.deleteLater()
+db.close()
+
+if notes:
+    print("\nNOTES:")
+    for note in notes:
+        print(" -", note)
+if problems:
+    print("\nPROBLEMS:")
+    for problem in problems:
+        print(" -", problem)
+    print("OPTICAL RESULT: FAIL")
+    sys.exit(1)
+print("OPTICAL RESULT: PASS")
+PY
+rc_optical=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -3147,7 +3291,8 @@ echo "ui exit: $rc_ui"
 echo "quick_search exit: $rc_quick_search"
 echo "search exit: $rc_search"
 echo "ingestion_ui exit: $rc_ingestion_ui"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ]; then
+echo "optical exit: $rc_optical"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

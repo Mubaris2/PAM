@@ -150,7 +150,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can select directory, see discovered files with metadata, change per-item inclusion state, apply bulk decisions, filter view by state, and start ingestion for accepted items only.
   - Tag: [builder]
 
-- [ ] Step 23: Optical media ingestion with imaging fallback
+- [x] Step 23: Optical media ingestion with imaging fallback
   - Files: `src/pam/ingestion/optical.py`, `src/pam/ingestion/imaging.py`, `src/pam/ui/ingestion/optical_panel.py`
   - Do: Implement optical media detection and ingestion workflow. Attempt direct file extraction from CD or DVD first. If direct extraction fails or produces errors, fall back to disk imaging using ddrescue. Present imaging progress and recovery statistics. After successful imaging, extract files from image. Track which files came from direct extraction versus image recovery. Present recovery results and unreadable portions to user.
   - Done when: Can detect optical media, attempt direct extraction, fall back to ddrescue imaging on failure, extract files from created image, and report recovery success and failures.

@@ -56,6 +56,13 @@ removable device, review what was found, and mark each item Accept, Skip or
 Pending. Only the accepted items become jobs — a skipped file stays exactly
 where it is, and a pending item is never acted on.
 
+The **Optical disc** tab reads a CD or DVD. A healthy disc is copied
+directly; a damaged one is imaged with `ddrescue` and the files are taken
+out of the image instead. The panel keeps the two apart, so you can see
+which photos were rescued and which parts of the disc could not be read.
+PAM never installs `ddrescue` by itself — if it is missing, the panel says
+so.
+
 ## Documentation
 
 | Document | Purpose |

@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSplitter,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -39,6 +40,7 @@ from PySide6.QtWidgets import (
 from pam.db.schema import Database
 from pam.ingestion.models import InclusionState, IngestionItem
 from pam.ingestion.workflow import IngestionWorkflow
+from pam.ui.ingestion.optical_panel import OpticalPanel
 from pam.ui.ingestion.review_grid import ReviewGrid
 from pam.ui.ingestion.source_selector import SourceSelector
 
@@ -144,9 +146,20 @@ class IngestionPanel(QWidget):
         left.setMinimumWidth(300)
         left.setMaximumWidth(420)
 
+        # An optical disc is a different kind of source, so it gets its
+        # own tab rather than being squeezed into the folder workflow.
+        self.optical_panel = OpticalPanel()
+        self.optical_panel.setObjectName("optical-panel")
+        self.optical_panel.extractionFinished.connect(self._on_optical_finished)
+
+        self.tabs = QTabWidget()
+        self.tabs.setObjectName("ingestion-tabs")
+        self.tabs.addTab(splitter, "Folder or device")
+        self.tabs.addTab(self.optical_panel, "Optical disc")
+
         layout = QVBoxLayout(self)
         layout.addLayout(toolbar)
-        layout.addWidget(splitter, 1)
+        layout.addWidget(self.tabs, 1)
         self.setObjectName("ingestion-panel")
 
     # -- sources ---------------------------------------------------------
@@ -196,6 +209,33 @@ class IngestionPanel(QWidget):
     @items.setter
     def items(self, value: list[IngestionItem]) -> None:
         self._items = list(value)
+
+    def _on_optical_finished(self, report) -> None:
+        """An optical disc was read: bring its files into the review.
+
+        The recovered files become review items like any other source.
+        The user still decides what goes in; the disc being rescued
+        does not mean every file on it is wanted.
+        """
+        from pam.ingestion.optical import discovered_from
+
+        files = report.files
+        if not files:
+            self.status.setText(
+                f"The disc yielded no usable files. {report.describe()}"
+            )
+            return
+
+        source = self.workflow.add_source(str(Path(files[0]).parent))
+        self.source = source
+        self.items = self.workflow.discover(source)
+        self._filter = None
+        self.state_filter.setCurrentIndex(0)
+        self._refresh_grid()
+        self.status.setText(
+            f"{len(self.items)} file(s) from the disc are ready to review. "
+            f"{report.describe()}"
+        )
 
     # -- the grid --------------------------------------------------------
 
