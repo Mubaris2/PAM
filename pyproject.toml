@@ -19,6 +19,7 @@ dev = ["pytest>=7.4"]
 
 [project.scripts]
 pam = "pam.__main__:main"
+pam-gui = "pam.__main__:gui"
 
 [tool.setuptools.packages.find]
 where = ["src"]

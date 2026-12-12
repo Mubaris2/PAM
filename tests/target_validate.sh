@@ -2448,6 +2448,165 @@ print("THUMBNAILS RESULT: PASS")
 PY
 rc_thumbnails=${PIPESTATUS[0]}
 
+section "UI"
+# The Archive section on the real machine: the thumbnail grid browses the
+# archive, scrolling asks for thumbnails lazily, and the right-hand panel
+# follows the selection — hidden, preview, or bulk actions.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/ui.txt"
+import hashlib, os, sys
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.media import MediaRepository, MediaService
+from pam.ui.archive.browser import ArchiveBrowser, Classification
+from pam.ui.main_window import MainWindow, SECTIONS
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+
+problems = []
+app = QApplication.instance() or QApplication([])
+
+# -- seed a few items so the grid has something to show ------------------
+media_repo = MediaRepository(conn)
+service = MediaService(conn)
+seeded = []
+for index in range(6):
+    path = Path(source) / f"ui_{index}.jpg"
+    if not path.exists():
+        path.write_bytes(bytes([index]) * 1000)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    media, _created = service.register_file(str(path), digest)
+    seeded.append(media.media_id)
+print("seeded items:", len(seeded))
+
+browser = ArchiveBrowser(database=db)
+browser.refresh()
+
+# Earlier sections share the database, so the checks below are scoped to
+# the items this section seeded.
+own = set(seeded)
+
+
+def own_items():
+    return [i for i in browser.items() if i.media_id in own]
+
+
+print("the whole archive holds:", browser.grid.item_count(), "items")
+print("this section seeded:", len(own_items()), "items")
+if len(own_items()) != len(seeded):
+    problems.append("the grid does not show every seeded item")
+
+# -- the built-in classifications ----------------------------------------
+# Classify one item as video so the filters have something to separate.
+conn.execute(
+    "UPDATE logical_media SET media_type = 'video' WHERE media_id = ?",
+    (seeded[0],),
+)
+conn.commit()
+browser.refresh()
+
+browser.set_classification(Classification.VIDEO)
+video_count = len([i for i in own_items() if i.media_type.value == "video"])
+print("video items of ours:", video_count)
+if video_count != 1:
+    problems.append("the video filter shows %d of our items, expected 1" % video_count)
+if not any(i.media_id in own for i in browser.items()):
+    problems.append("the video filter dropped our video item")
+
+browser.set_classification(Classification.IMAGE)
+image_count = len([i for i in own_items() if i.media_type.value == "image"])
+print("image items of ours:", image_count)
+if image_count != len(seeded) - 1:
+    problems.append(
+        "the image filter shows %d of our items, expected %d"
+        % (image_count, len(seeded) - 1)
+    )
+if any(i.media_id in own for i in browser.items() if i.media_type.value == "video"):
+    problems.append("the image filter still shows our video item")
+
+browser.set_classification(Classification.ALL)
+
+# -- the right panel follows the selection --------------------------------
+print("\n== the right panel follows the selection ==")
+browser.select([])
+if browser.right_panel.mode != "hidden":
+    problems.append("the panel is shown with nothing selected")
+
+browser.select([seeded[1]])
+if browser.right_panel.mode != "preview":
+    problems.append("the panel does not show the preview for one selection")
+else:
+    print("one selection -> preview")
+    print("the preview shows:", browser.right_panel.preview.title.text())
+
+browser.select([seeded[1], seeded[2]])
+if browser.right_panel.mode != "bulk":
+    problems.append("the panel does not show the bulk actions for two selections")
+else:
+    print("two selections -> bulk actions")
+    print("the bulk panel says:", browser.right_panel.bulk.heading.text().splitlines()[0])
+
+browser.clear_selection()
+if browser.right_panel.mode != "hidden":
+    problems.append("the panel is still shown after deselecting")
+
+# -- lazy loading ---------------------------------------------------------
+print("\n== thumbnails are loaded lazily ==")
+visible = browser.grid.visible_media_ids()
+print("items the grid considers visible:", len(visible))
+if len(visible) >= browser.grid.item_count() and browser.grid.item_count() > 100:
+    problems.append("the grid is trying to render every item")
+own_visible = [m for m in visible if m in own]
+if not own_visible:
+    problems.append("none of our items are in the visible range")
+
+# The browser queues a Low-priority job for the visible items only.
+from pam.jobs.models import Priority
+from pam.jobs.scheduler import JobScheduler
+
+scheduler = JobScheduler(conn)
+browser.thumbnails.scheduler = scheduler
+browser._on_visible_range_changed(visible)
+pending = scheduler.list_jobs(job_type="thumbnail")
+print("thumbnail jobs queued:", len(pending))
+if pending:
+    if pending[0].priority is not Priority.LOW:
+        problems.append("the thumbnail job is not Low priority")
+    if pending[0].job_config.get("media_id") not in visible:
+        problems.append("a thumbnail job was queued for an item that is not visible")
+
+# -- the window -----------------------------------------------------------
+print("\n== the main window ==")
+window = MainWindow()
+print("sections:", [window.nav.item(i).text() for i in range(window.nav.count())])
+if [window.nav.item(i).text() for i in range(window.nav.count())] != list(SECTIONS):
+    problems.append("the navigation order does not match the specification")
+if window.nav.currentRow() != 0:
+    problems.append("the window does not open on the Archive section")
+
+window.deleteLater()
+browser.deleteLater()
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("UI RESULT: FAIL")
+    sys.exit(1)
+print("UI RESULT: PASS")
+PY
+rc_ui=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -2465,7 +2624,8 @@ echo "suggestions exit: $rc_suggestions"
 echo "filtering exit: $rc_filtering"
 echo "groups exit: $rc_groups"
 echo "thumbnails exit: $rc_thumbnails"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ]; then
+echo "ui exit: $rc_ui"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

@@ -18,12 +18,12 @@ Desktop application for preserving and organizing personal photo/video archives 
 - `src/pam/search/`, `src/pam/deletion/` (`eligibility.py` = the two-copy rule, `workflow.py` = confirmation-gated deletion + tombstones, `reconnect.py` = ONE Yes/No prompt for the reconnected batch)
 - `src/pam/ingestion/` review-before-commit workflow: `models.py` (InclusionState), `discovery.py` (read-only walk + removable device by UUID), `workflow.py` (decisions + ingestion jobs)
 - `src/pam/jobs/` persistent job system: `models.py` (Priority, JobState, worker limit), `checkpoint.py`, `scheduler.py` (only writer of `jobs`), `worker.py` (thread pool + `JobContext`), `reconciliation.py` (`Reconciler`, checks the filesystem), `recovery.py` (`RecoveryManager`, applies decisions)
-- `src/pam/catalogue/`, `src/pam/thumbnails/` (`cache.py` = keyed files in XDG cache, `generator.py` = Pillow images + FFmpeg video first frame, `service.py` = on-demand generation + Low-priority jobs), `src/pam/ui/` (PySide6, six sections)
+- `src/pam/catalogue/`, `src/pam/thumbnails/` (`cache.py` = keyed files in XDG cache, `generator.py` = Pillow images + FFmpeg video first frame, `service.py` = on-demand generation + Low-priority jobs), `src/pam/ui/` (`main_window.py` = six sections in order, unbuilt ones disabled not hidden; `archive/` = `thumbnail_grid.py` virtual grid, `browser.py` controller + Image/Video filter, `preview_panel.py` conditional right panel)
 - `tests/`: pytest suite; `tests/target_validate.sh` runs on real Mint hardware
 
 ## Commands
 - **Setup**: `python -m venv venv && ./venv/bin/python -m pip install -e .`
-- **Run**: `./venv/bin/python -m pam`
+- **Run**: `./venv/bin/python -m pam` (prepare DB, headless) · **GUI window**: `./venv/bin/pam-gui` or `./venv/bin/python -c "from pam.__main__ import gui; gui()"`
 - **Test**: `./venv/bin/pytest tests/`  ·  **Migrate**: `./venv/bin/python -m pam.db.migrate`
 
 ## Workflow
@@ -54,6 +54,8 @@ Desktop application for preserving and organizing personal photo/video archives 
 - **Deletion needs two verified independent copies**: count distinct independence keys, not replicas — two partitions of one disk are one key. Never count an unverified, unavailable or unregistered space. Re-check the rule immediately before each delete, never trust an earlier review. Skip and pending ingestion items are never candidates, and a path inside `PAM/Media` is a managed replica, not an original.
 - **Base + override metadata**: preserve original extracted values when users correct fields.
 - **Thumbnails are lazy and disposable**: made only when asked for, cached in `~/.cache/pam/thumbnails` keyed by media id + size, aspect ratio preserved and never cropped, smaller images never upscaled. A source is a verified replica on an available space, else the original path; a `missing`/`corrupted` replica is not a source. An unreadable file is reported as `unavailable` and **no empty file is ever cached** — a broken entry looks real. Jobs are Low priority so thumbnails never delay replication, ingestion, or deletion.
+- **The right panel follows the selection**: no selection hides the panel entirely (no placeholder — there is nothing to preview), one selection shows the preview, several show bulk actions instead of pretending there is one item. The panel is never left visible showing stale content. The preview shows *effective* metadata (base + user overrides), and a corrected field is labelled as corrected.
+- **The grid renders only what is visible**: virtual scrolling, two rows of overscan, and the scroll handler is coalesced through a 120 ms timer so a fast scroll does not queue thumbnail jobs for items that were never seen.
 - **UTC internally, IST display**: convert only for display. **Worker limit**: ~70% of CPU threads by default; may need per-operation tuning.
 - **Modular extractors**: ExifTool/FFprobe are external. Check availability, never auto-install. **Portable catalogue is v1**: encrypted, 128px WebP thumbnails.
 - **Extractor failures are data, not exceptions**: an unavailable tool returns status `unavailable` and stores nothing, so previously extracted base values survive. `normalise_datetime()` never invents a timestamp it cannot parse.

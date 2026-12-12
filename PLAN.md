@@ -126,7 +126,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can generate 128px thumbnail for JPEG image, extract video first frame and generate thumbnail, cache results keyed by media ID, and lazy-load thumbnails during archive browsing.
   - Tag: [builder]
 
-- [ ] Step 19: Archive browsing UI with lazy loading
+- [x] Step 19: Archive browsing UI with lazy loading
   - Files: `src/pam/ui/__init__.py`, `src/pam/ui/main_window.py`, `src/pam/ui/archive/__init__.py`, `src/pam/ui/archive/browser.py`, `src/pam/ui/archive/thumbnail_grid.py`, `src/pam/ui/archive/preview_panel.py`
   - Do: Implement Archive section UI with PySide6. Show thumbnail grid with lazy loading using virtual scrolling. Built-in Image and Video classification filters. Single-selection shows preview panel on right with media preview and metadata. Multi-selection shows bulk actions panel instead of preview. No selection hides right panel. Display effective metadata respecting user overrides.
   - Done when: Archive section displays thumbnail grid, scrolling loads thumbnails lazily, selecting one item shows preview with metadata on right, selecting multiple items shows bulk panel, deselecting hides right panel.
