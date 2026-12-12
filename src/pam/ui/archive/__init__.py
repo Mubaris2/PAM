@@ -1,4 +1,4 @@
-"""The Archive section: browsing, lazy loading, and the preview panel."""
+"""The Archive section: browsing, lazy loading, quick search, and preview."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ from pam.ui.archive.preview_panel import (
     PreviewPanel,
     RightPanel,
 )
+from pam.ui.archive.quick_search import QuickSearchBar
+from pam.ui.archive.search_fields_panel import SearchFieldsPanel
 from pam.ui.archive.thumbnail_grid import GridItem, ThumbnailGrid
 
 __all__ = [
@@ -16,6 +18,8 @@ __all__ = [
     "Classification",
     "GridItem",
     "PreviewPanel",
+    "QuickSearchBar",
     "RightPanel",
+    "SearchFieldsPanel",
     "ThumbnailGrid",
 ]

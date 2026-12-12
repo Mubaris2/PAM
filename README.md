@@ -41,6 +41,11 @@ For the test suite:
 The window opens on the Archive section. The other five navigation sections are
 visible but disabled — they are not implemented yet.
 
+Quick search is available in the Archive section: type in the search box to
+filter the grid by text. The fields it searches are configurable via the
+**Search fields…** button, and the choice is remembered in
+`~/.config/pam/search_fields.json`. The file's own name is always searched.
+
 ## Documentation
 
 | Document | Purpose |
@@ -68,9 +73,12 @@ PAM follows the XDG Base Directory specification:
 | Configuration | `~/.config/pam/` |
 | Cache (logs, thumbnails) | `~/.cache/pam/` |
 | Thumbnails | `~/.cache/pam/thumbnails/` |
+| Settings (quick search fields) | `~/.config/pam/search_fields.json` |
 
 The thumbnail cache is disposable: thumbnails can always be regenerated from the
-media, so deleting the directory costs nothing but time.
+media, so deleting the directory costs nothing but time. Settings are
+deliberately not in the database, so rebuilding the database does not cost you
+your preferences.
 
 Override the base directories with `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, and
 `XDG_CACHE_HOME`.

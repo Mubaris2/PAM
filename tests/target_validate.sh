@@ -2607,6 +2607,156 @@ print("UI RESULT: PASS")
 PY
 rc_ui=${PIPESTATUS[0]}
 
+section "QUICK_SEARCH"
+# Quick search on the real machine: a line of text matched against the
+# metadata fields the user chose, and the grid shows only what matched.
+# The field setting is written to the config directory, so it survives a
+# database rebuild.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/quick_search.txt"
+import hashlib, os, sys
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.media import MediaRepository, MediaService
+from pam.metadata.models import (
+    ExtractionResult,
+    ExtractorStatus,
+    FieldValue,
+    MediaType as MetaMediaType,
+)
+from pam.metadata.store import MetadataStore
+from pam.search.quick import MatchMode, QuickSearchService
+from pam.settings.search_fields import SearchFieldSettings, SearchFieldStore
+from pam.ui.archive.browser import ArchiveBrowser
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+
+problems = []
+app = QApplication.instance() or QApplication([])
+
+# -- seed items with a searchable field ----------------------------------
+service = MediaService(conn)
+store = MetadataStore(conn)
+seeded = []
+for index in range(4):
+    path = Path(source) / f"qs_{index}.jpg"
+    if not path.exists():
+        path.write_bytes(bytes([index + 50]) * 1000)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    media, _created = service.register_file(str(path), digest)
+    store.store_result(
+        media.media_id,
+        ExtractionResult(
+            path=str(path),
+            extractor="exiftool",
+            status=ExtractorStatus.OK,
+            media_type=MetaMediaType.IMAGE,
+            fields=[
+                FieldValue.from_raw(
+                    "description",
+                    "quicksearch marker %d" % index,
+                    extractor="exiftool",
+                )
+            ],
+        ),
+    )
+    seeded.append(media.media_id)
+print("seeded items:", len(seeded))
+
+own = set(seeded)
+
+# -- the setting is ordinary data in the config directory ------------------
+field_store = SearchFieldStore(config.config_dir)
+settings = field_store.load()
+print("default searched fields:", len(settings.fields()))
+settings.set_enabled("description", True)
+field_store.save(settings)
+if not SearchFieldStore(config.config_dir).load().is_enabled("description"):
+    problems.append("the searched-field setting did not persist")
+
+# -- the search matches the chosen field ----------------------------------
+search = QuickSearchService(
+    conn, settings=SearchFieldSettings(enabled_fields=["original_filename", "description"])
+)
+result = search.search("quicksearch marker")
+matched = set(result.media_ids)
+print("matching our items:", len(matched & own))
+if len(matched & own) != len(seeded):
+    problems.append(
+        "the search matched %d of our items, expected %d"
+        % (len(matched & own), len(seeded))
+    )
+
+# A field that is not enabled must not match.
+without = QuickSearchService(
+    conn, settings=SearchFieldSettings(enabled_fields=["original_filename"])
+)
+if without.search("quicksearch marker").media_ids:
+    problems.append("a disabled field still matched")
+
+# Every word must appear.
+if search.search("quicksearch nonsense").media_ids:
+    problems.append("a search matched even though a word was missing")
+
+# The match is case-insensitive.
+if not search.search("QUICKSEARCH MARKER").media_ids:
+    problems.append("the match was not case-insensitive")
+
+# Any-word mode matches on one word.
+if not search.search("quicksearch nonsense", MatchMode.ANY).media_ids:
+    problems.append("the any-word mode did not match on one word")
+
+# -- the grid shows the results -------------------------------------------
+browser = ArchiveBrowser(database=db, search_service=search)
+browser.refresh()
+
+def own_items():
+    return [i for i in browser.items() if i.media_id in own]
+
+
+browser.search_bar.set_text("quicksearch marker")
+browser.search_bar.run_search()
+print("the grid shows:", browser.grid.item_count(), "items")
+print("of ours:", len(own_items()))
+if len(own_items()) != len(seeded):
+    problems.append(
+        "the grid shows %d of our items, expected %d"
+        % (len(own_items()), len(seeded))
+    )
+
+# Clearing the search restores the whole archive.
+browser.search_bar.clear()
+if len(own_items()) != len(seeded):
+    problems.append("clearing the search did not restore the archive")
+
+# A search that matches nothing shows nothing.
+browser.search_bar.set_text("nothing-matches-this-string")
+browser.search_bar.run_search()
+if own_items():
+    problems.append("a search with no matches still showed items")
+
+browser.deleteLater()
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("QUICK_SEARCH RESULT: FAIL")
+    sys.exit(1)
+print("QUICK_SEARCH RESULT: PASS")
+PY
+rc_quick_search=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -2625,7 +2775,8 @@ echo "filtering exit: $rc_filtering"
 echo "groups exit: $rc_groups"
 echo "thumbnails exit: $rc_thumbnails"
 echo "ui exit: $rc_ui"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ]; then
+echo "quick_search exit: $rc_quick_search"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

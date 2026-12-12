@@ -42,9 +42,12 @@ from PySide6.QtWidgets import (
 from pam.db.schema import Database
 from pam.media.models import LogicalMedia, MediaRepository, MediaType
 from pam.metadata.merge import MetadataMerger
+from pam.search.quick import QuickSearchService
+from pam.settings.search_fields import SearchFieldStore
 from pam.thumbnails.cache import PORTRAIT_SIZE, ThumbnailCache
 from pam.thumbnails.service import ThumbnailService
 from pam.ui.archive.preview_panel import RightPanel
+from pam.ui.archive.quick_search import QuickSearchBar
 from pam.ui.archive.thumbnail_grid import GridItem, ThumbnailGrid
 
 logger = logging.getLogger(__name__)
@@ -77,7 +80,13 @@ class ArchiveBrowser(QWidget):
     #: Emitted with the selected media ids whenever the selection changes.
     selectionChanged = Signal(list)
 
-    def __init__(self, database: Database | None = None, parent=None):
+    def __init__(
+        self,
+        database: Database | None = None,
+        parent=None,
+        search_service: QuickSearchService | None = None,
+        search_store: SearchFieldStore | None = None,
+    ):
         super().__init__(parent)
         self.database = database or _default_database()
         self.db_connection = self.database.connect()
@@ -88,9 +97,16 @@ class ArchiveBrowser(QWidget):
         self.cache = ThumbnailCache(cache_dir)
         self.thumbnails = ThumbnailService(self.db_connection, cache=self.cache)
 
+        self.search_store = search_store or SearchFieldStore()
+        self.search = search_service or QuickSearchService(
+            self.db_connection, settings=self.search_store.load()
+        )
+
         self._all_items: list[LogicalMedia] = []
         self._visible_items: list[LogicalMedia] = []
         self._classification = Classification.ALL
+        #: The media ids the quick search matched. Empty means "no search".
+        self._search_results: list[str] | None = None
 
         # The scroll handler is coalesced: a fast scroll produces many
         # events, and queueing a thumbnail job for each one would
@@ -118,12 +134,24 @@ class ArchiveBrowser(QWidget):
         self.refresh_button.setObjectName("refresh")
         self.refresh_button.clicked.connect(self.refresh)
 
+        self.search_bar = QuickSearchBar(self.search, self.search_store)
+        self.search_bar.setObjectName("quick-search")
+        self.search_bar.searchCompleted.connect(self._on_search_completed)
+
+        self.search_fields_button = QPushButton("Search fields…")
+        self.search_fields_button.setObjectName("search-fields-button")
+        self.search_fields_button.clicked.connect(self._on_search_fields_clicked)
+
         toolbar = QHBoxLayout()
         toolbar.addWidget(QLabel("Show:"))
         toolbar.addWidget(self.filter_combo)
         toolbar.addWidget(self.count_label)
         toolbar.addStretch(1)
+        toolbar.addWidget(self.search_fields_button)
         toolbar.addWidget(self.refresh_button)
+
+        search_row = QHBoxLayout()
+        search_row.addWidget(self.search_bar, 1)
 
         self.grid = ThumbnailGrid()
         self.grid.setObjectName("thumbnail-grid")
@@ -153,6 +181,7 @@ class ArchiveBrowser(QWidget):
 
         layout = QVBoxLayout(self)
         layout.addLayout(toolbar)
+        layout.addLayout(search_row)
         layout.addWidget(splitter)
         self.setObjectName("archive-browser")
 
@@ -176,13 +205,27 @@ class ArchiveBrowser(QWidget):
         return list(self._visible_items)
 
     def _apply_filter(self) -> None:
+        """Apply the classification filter and the quick search together.
+
+        Both narrow the same list, and both are applied at once. The
+        classification filter is the built-in "Images / Videos" split; the
+        quick search is whatever the user typed. Whichever is narrower
+        wins, and the count label says how many items are on screen.
+        """
         classification = Classification(self.filter_combo.currentData())
         self._classification = classification
-        self._visible_items = [
+
+        items = [
             item
             for item in self._all_items
             if classification.matches(item.media_type)
         ]
+
+        if self._search_results is not None:
+            allowed = set(self._search_results)
+            items = [item for item in items if item.media_id in allowed]
+
+        self._visible_items = items
 
         self.grid.set_items(
             [
@@ -196,6 +239,62 @@ class ArchiveBrowser(QWidget):
         )
         self.count_label.setText(f"{len(self._visible_items)} items")
         self.right_panel.show_nothing()
+
+    # -- quick search ------------------------------------------------------
+
+    def _on_search_completed(self, media_ids: list[str]) -> None:
+        """The quick search finished: show what it found.
+
+        An empty result list means the search was *cleared*, not that
+        nothing matched — the archive goes back to showing everything.
+        The search bar distinguishes the two, and this is where the
+        distinction is acted on.
+        """
+        if media_ids:
+            self._search_results = list(media_ids)
+        elif not self.search_bar.text().strip():
+            self._search_results = None
+        else:
+            self._search_results = []
+        self._apply_filter()
+
+    def run_search(self, text: str) -> None:
+        """Run the quick search directly, without the debounce."""
+        self.search_bar.set_text(text)
+        self.search_bar.run_search()
+
+    def clear_search(self) -> None:
+        """Clear the search and show the whole archive again."""
+        self.search_bar.clear()
+        self._search_results = None
+        self._apply_filter()
+
+    def _on_search_fields_clicked(self) -> None:
+        """Open the panel that chooses which fields are searched."""
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox
+
+        from pam.ui.archive.search_fields_panel import SearchFieldsPanel
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Quick search fields")
+        dialog.setObjectName("search-fields-dialog")
+        panel = SearchFieldsPanel(self.search_store, self.search)
+        dialog_layout = QVBoxLayout(dialog)
+        dialog_layout.addWidget(panel)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(dialog.reject)
+        buttons.accepted.connect(dialog.accept)
+        dialog_layout.addWidget(buttons)
+
+        panel.settingsChanged.connect(self._on_search_fields_changed)
+        dialog.exec()
+
+    def _on_search_fields_changed(self, settings) -> None:
+        """The searched fields changed: use them from now on."""
+        self.search.settings = settings
+        self.search_bar.reload_settings(settings)
+        if self.search_bar.text().strip():
+            self.search_bar.run_search()
 
     def _on_filter_changed(self) -> None:
         self._apply_filter()

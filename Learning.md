@@ -260,6 +260,10 @@ You learn how to make search behavior user-controllable through settings rather 
 
 **Check question:** Why make quick-search fields configurable instead of always searching all metadata?
 
+**What was built:** `src/pam/settings/search_fields.py` holds the setting — a list of field names kept in `~/.config/pam/search_fields.json`, with `original_filename` always searched and a sensible default set. `src/pam/search/quick.py` does the matching: case-insensitive substring match over the *effective* metadata (base + user overrides), all words required by default, plus tag names. `src/pam/ui/archive/quick_search.py` is the debounced search box with a result count, and `src/pam/ui/archive/search_fields_panel.py` is the checkbox panel that chooses the fields and saves immediately. The Archive browser applies the search and the Image/Video filter together. 48 new tests; the target script gained a QUICK_SEARCH section.
+
+**Differed from the plan:** the plan named only four files; the settings panel lives in `src/pam/ui/archive/search_fields_panel.py` rather than inside `quick_search.py`, and `src/pam/settings/__init__.py` was added to make the package importable.
+
 ## Step 21: Advanced Search panel with ranges and Boolean logic
 You learn query builder UI patterns that make complex searches accessible without requiring query language syntax knowledge.
 

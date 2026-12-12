@@ -1,6 +1,6 @@
 # PAM — development status and launch checklist
 
-**Written at:** after Step 19 (Archive browsing UI), before Step 20 (quick search).
+**Written at:** after Step 20 (configurable quick search).
 
 This is a working note, not user documentation. It records what has been built,
 what is known to be unfinished, and what has to be done before the application is
@@ -10,9 +10,9 @@ worth launching as a real tool.
 
 ## 1. What is built and working
 
-21 commits, 761 automated tests, one step per commit. Each step below is
-implemented, has its own tests, and is committed. Steps 1–19 of `PLAN.md` are
-done; 18 remain.
+22 commits, 809 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–20 of `PLAN.md` are
+done; 17 remain.
 
 | Step | Area | What it does | Where |
 | --- | --- | --- | --- |
@@ -35,6 +35,7 @@ done; 18 remain.
 | 17 | Tag groups | Structured expressions, temporary/pinned groups, append-only history, dependency checks | `src/pam/tags/expressions.py`, `groups.py`, `history.py` |
 | 18 | Thumbnails | Lazy generation, Pillow images, FFmpeg video first frames, XDG cache | `src/pam/thumbnails/` |
 | 19 | Archive UI | Virtual thumbnail grid, Image/Video filters, conditional preview/bulk panel | `src/pam/ui/` |
+| 20 | Quick search | Debounced text search over configurable metadata fields; the searched-field list is a setting | `src/pam/search/quick.py`, `src/pam/settings/search_fields.py` |
 
 ### The safety rules are the point
 
@@ -66,12 +67,11 @@ hiding it.
 
 ## 2. What is *not* built yet
 
-Steps 20–37 of `PLAN.md` are all still open. In rough order of how much they
-matter for a usable application:
+Steps 20–37 of `PLAN.md` were all open when this was first written; Step 20 is
+now done. In rough order of how much they matter for a usable application:
 
 | Step | Missing piece | Consequence if you launch without it |
 | --- | --- | --- |
-| 20 | Quick search | No text search in the Archive section at all |
 | 21 | Advanced Search section | The Search navigation entry is disabled; no ranges, no query builder |
 | 22 | Ingestion UI | **You cannot add photos to PAM from the GUI.** The engine exists (`src/pam/ingestion/`) but there is no screen for it |
 | 23 | Optical media | CD/DVD imaging fallback is not available |
@@ -178,7 +178,7 @@ tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
 `tests/target-report/` (gitignored). The final report is copied back into
 `tests/TARGET_REPORT.md`.
 
-At the moment it has 19 substantive sections (plus a header and a result
+At the moment it has 20 substantive sections (plus a header and a result
 summary), all passing here. It is expected to be run again on Mint after each
 remaining step, and its sections are extended with every step.
 
@@ -214,7 +214,7 @@ GUI currently exposes only browsing.
 ### 3.6 Running the tests
 
 ```fish
-./venv/bin/pytest tests/ -q                          # 761 tests
+./venv/bin/pytest tests/ -q                          # 809 tests
 QT_QPA_PLATFORM=offscreen ./venv/bin/pytest tests/ -q # if Qt complains
 ```
 
@@ -225,8 +225,8 @@ needed. `pytest` is in the `dev` extra.
 
 ## 4. Recommended order of work from here
 
-1. **Step 20–22** — quick search, advanced search, and the ingestion UI. These
-   make the application *usable*: without ingestion there is nothing to browse.
+1. **Steps 21–22** — advanced search and the ingestion UI. These make the
+   application *usable*: without ingestion there is nothing to browse.
 2. **Step 25 and 28** — storage and deletion UIs. These make the safety rules
    *reachable*, which is the whole point of the project.
 3. **Step 34** — the job monitor. Without it, every long operation is opaque.
@@ -252,6 +252,7 @@ These have been decided as noted; revisit them if the choices turn out wrong.
 | Group expressions | Stored as structured data, never rewritten when a tag is deleted; the group is reported `broken` instead | Step 17 |
 | Thumbnail failures | Reported as `unavailable`; no empty file is ever cached | Step 18 |
 | Preview panel | Hidden with no selection; bulk panel for multiple selection | Step 19 |
+| Quick search | Reads the *effective* metadata (base + overrides), not the raw base; the file's name is always searched; the field list is a setting, not a constant | Step 20 |
 | Tag deletion | Dependency report shown *before* deletion; the expression is left byte-for-byte intact | Step 17 |
 
 ---

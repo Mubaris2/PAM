@@ -132,7 +132,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Archive section displays thumbnail grid, scrolling loads thumbnails lazily, selecting one item shows preview with metadata on right, selecting multiple items shows bulk panel, deselecting hides right panel.
   - Tag: [builder]
 
-- [ ] Step 20: Configurable quick search
+- [x] Step 20: Configurable quick search
   - Files: `src/pam/ui/archive/quick_search.py`, `src/pam/search/__init__.py`, `src/pam/search/quick.py`, `src/pam/settings/search_fields.py`
   - Do: Implement quick search text input in Archive section that searches across configurable metadata fields. Settings panel allows user to select which metadata fields participate in quick search. Search executes text match across selected fields and updates thumbnail grid with results. Search is general text-oriented not image-specific.
   - Done when: Quick search input filters archive by text match, results appear in thumbnail grid, and settings panel allows selecting which metadata fields are searchable.
