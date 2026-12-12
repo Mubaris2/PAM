@@ -108,7 +108,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can analyze media metadata to generate tag suggestions, present suggestions to user, and store accepted suggestions as tag assignments.
   - Tag: [builder]
 
-- [ ] Step 16: Boolean tag filtering with AND and OR
+- [x] Step 16: Boolean tag filtering with AND and OR
   - Files: `src/pam/tags/filtering.py`, `src/pam/tags/query.py`
   - Do: Implement tag filtering that supports both AND intersection and OR union operations. User can select multiple tags and choose whether all must match or any can match. Translate filter into SQL query that efficiently returns matching media items. Display result count before executing filter.
   - Done when: Can filter archive by multiple tags with AND requiring all tags present and OR requiring at least one tag present, and results match expected set logic.

@@ -2050,6 +2050,126 @@ print("SUGGESTIONS RESULT: PASS")
 PY
 rc_suggestions=${PIPESTATUS[0]}
 
+section "FILTERING"
+# Boolean tag filtering on the real database: AND keeps only items carrying
+# every tag, OR keeps items carrying at least one, and the result count can
+# be computed before any items are fetched.
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/filtering.txt"
+import hashlib, os, sys
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.media import MediaService
+from pam.tags import FilterMode, TagFilter, TagRepository
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+tags = TagRepository(conn)
+tag_filter = TagFilter(conn)
+
+problems = []
+
+# Four items with a clean set of tag combinations:
+#   both   : holiday + summer
+#   only_h : holiday
+#   only_s : summer
+#   neither: no tags
+both = MediaService(conn).register_file(
+    "/tmp/both.jpg", hashlib.sha256(b"both").hexdigest())[0]
+only_h = MediaService(conn).register_file(
+    "/tmp/only_h.jpg", hashlib.sha256(b"only_h").hexdigest())[0]
+only_s = MediaService(conn).register_file(
+    "/tmp/only_s.jpg", hashlib.sha256(b"only_s").hexdigest())[0]
+neither = MediaService(conn).register_file(
+    "/tmp/neither.jpg", hashlib.sha256(b"neither").hexdigest())[0]
+
+holiday, _created = tags.create_if_missing("holiday")
+summer, _created = tags.create_if_missing("summer")
+own = {both.media_id, only_h.media_id, only_s.media_id, neither.media_id}
+tags.assign(both.media_id, holiday.tag_id)
+tags.assign(both.media_id, summer.tag_id)
+tags.assign(only_h.media_id, holiday.tag_id)
+tags.assign(only_s.media_id, summer.tag_id)
+
+print("== AND (all of) ==")
+result = tag_filter.run(["holiday", "summer"], FilterMode.AND)
+ids = {i.media_id for i in result.items} & own
+print("count:", tag_filter.count(["holiday", "summer"], FilterMode.AND))
+print("matched:", len(ids))
+if ids != {both.media_id}:
+    problems.append("AND matched %r, expected only the item with both tags" % ids)
+
+print("\n== OR (any of) ==")
+result = tag_filter.run(["holiday", "summer"], FilterMode.OR)
+ids = {i.media_id for i in result.items} & own
+print("count:", tag_filter.count(["holiday", "summer"], FilterMode.OR))
+print("matched:", len(ids))
+if ids != {both.media_id, only_h.media_id, only_s.media_id}:
+    problems.append("OR matched %r, expected three different items" % ids)
+if neither.media_id in ids:
+    problems.append("OR matched an item with no tags")
+
+print("\n== the count is available before the items are fetched ==")
+count_only = tag_filter.count(["holiday", "summer"], FilterMode.OR)
+fetched = len(tag_filter.run(["holiday", "summer"], FilterMode.OR).items)
+print("count query:", count_only, "fetched:", fetched)
+if count_only != fetched:
+    problems.append("the count and the result set disagree")
+
+print("\n== a single tag behaves the same in both modes ==")
+for mode in (FilterMode.AND, FilterMode.OR):
+    ids = {i.media_id for i in tag_filter.run(["holiday"], mode).items} & own
+    if ids != {both.media_id, only_h.media_id}:
+        problems.append("%s with one tag matched %r" % (mode.value, ids))
+
+print("\n== deleted media never matches ==")
+conn.execute(
+    "UPDATE logical_media SET deleted_at = '2024-01-01T00:00:00.000Z' "
+    "WHERE media_id = ?", (only_h.media_id,)
+)
+conn.commit()
+ids = {i.media_id for i in tag_filter.run(["holiday"], FilterMode.AND).items} & own
+print("holiday items now:", len(ids))
+if only_h.media_id in ids:
+    problems.append("a deleted item still matched the filter")
+
+print("\n== tag names are matched case-insensitively and trimmed ==")
+ids = {i.media_id for i in tag_filter.run(["  HOLIDAY  "], FilterMode.AND).items} & own
+print("matched:", len(ids))
+if both.media_id not in ids:
+    problems.append("case-insensitive tag matching failed")
+
+print("\n== an unknown tag ==")
+result = tag_filter.run(["holiday", "no-such-tag"], FilterMode.AND)
+print("matched:", len(result.items), "unknown:", result.unknown_tags)
+if result.items:
+    problems.append("AND matched something despite an unknown tag")
+if result.unknown_tags != ("no-such-tag",):
+    problems.append("the unknown tag was not reported")
+# In OR mode the unknown tag is harmless: the other tag still matches.
+result = tag_filter.run(["holiday", "no-such-tag"], FilterMode.OR)
+print("OR with an unknown tag matched:", len(result.items))
+if both.media_id not in {i.media_id for i in result.items}:
+    problems.append("OR should still match on the tag that does exist")
+if only_h.media_id in {i.media_id for i in result.items}:
+    problems.append("OR matched a deleted item")
+
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("FILTERING RESULT: FAIL")
+    sys.exit(1)
+print("FILTERING RESULT: PASS")
+PY
+rc_filtering=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -2064,7 +2184,8 @@ echo "reconnect exit: $rc_reconnect"
 echo "integrity exit: $rc_integrity"
 echo "tags exit: $rc_tags"
 echo "suggestions exit: $rc_suggestions"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ]; then
+echo "filtering exit: $rc_filtering"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"
