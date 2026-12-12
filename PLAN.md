@@ -144,7 +144,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Search section provides query builder with tag logic and ranges, executes complex queries combining multiple criteria, and displays results in thumbnail grid.
   - Tag: [builder]
 
-- [ ] Step 22: Ingestion UI with per-item inclusion states
+- [x] Step 22: Ingestion UI with per-item inclusion states
   - Files: `src/pam/ui/ingestion/__init__.py`, `src/pam/ui/ingestion/panel.py`, `src/pam/ui/ingestion/source_selector.py`, `src/pam/ui/ingestion/review_grid.py`
   - Do: Implement Ingestion section UI for selecting directory or removable media source. After source selection, discover and display candidate media with extracted metadata preview. Each item shows inclusion state as Accept, Skip, or Pending with visual indicator. Provide bulk Accept and Skip buttons. Show item count by state. Allow filtering to view only skipped items for reconsideration. Confirm button creates ingestion jobs only for accepted items.
   - Done when: Can select directory, see discovered files with metadata, change per-item inclusion state, apply bulk decisions, filter view by state, and start ingestion for accepted items only.

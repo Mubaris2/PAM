@@ -2972,6 +2972,160 @@ print("SEARCH RESULT: PASS")
 PY
 rc_search=${PIPESTATUS[0]}
 
+section "INGESTION_UI"
+# The Ingestion section: choose a source, review the candidates, and
+# commit only the accepted ones. A skipped item stays at its source and
+# never becomes a job.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/ingestion_ui.txt"
+import os, sys
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.ingestion.models import InclusionState
+from pam.ui.ingestion.panel import IngestionPanel
+
+source = sys.argv[1]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+
+problems = []
+app = QApplication.instance() or QApplication([])
+
+# A folder of candidates to review.
+review_dir = Path(source) / "ingest_ui_review"
+review_dir.mkdir(parents=True, exist_ok=True)
+names = ["ingest_ui_a.jpg", "ingest_ui_b.jpg", "ingest_ui_c.jpg"]
+for index, name in enumerate(names):
+    target = review_dir / name
+    if not target.exists():
+        target.write_bytes(bytes([index + 70]) * 2000)
+
+panel = IngestionPanel(database=db)
+panel.selector.path_edit.setText(str(review_dir))
+panel.selector.use_button.click()
+
+print("discovered items:", panel.grid.item_count())
+if panel.grid.item_count() != len(names):
+    problems.append(
+        "the panel discovered %d items, expected %d"
+        % (panel.grid.item_count(), len(names))
+    )
+
+# Everything starts pending.
+if len(panel.pending_items()) != len(names):
+    problems.append("the discovered items did not all start pending")
+if panel.accepted_items() or panel.skipped_items():
+    problems.append("a newly discovered item was already decided")
+
+# The counts are on screen.
+if "pending" not in panel.counts_label.text():
+    problems.append("the state counts do not mention the pending items")
+
+# Skip one item.
+combo = panel.grid.table.cellWidget(0, 2)
+combo.setCurrentIndex(combo.findData("skip"))
+if len(panel.skipped_items()) != 1:
+    problems.append("skipping one row did not change exactly one item")
+
+# Accept one item.
+combo = panel.grid.table.cellWidget(1, 2)
+combo.setCurrentIndex(combo.findData("accept"))
+if len(panel.accepted_items()) != 1:
+    problems.append("accepting one row did not change exactly one item")
+
+# The decision is recorded in the database.
+rows = conn.execute(
+    "SELECT inclusion_state, COUNT(*) AS n FROM ingestion_items "
+    "WHERE source_id = (SELECT source_id FROM ingestion_sources "
+    "ORDER BY created_at DESC LIMIT 1) GROUP BY inclusion_state"
+).fetchall()
+states = {row["inclusion_state"]: row["n"] for row in rows}
+print("states in the database:", states)
+if states.get("skip") != 1 or states.get("accept") != 1:
+    problems.append("the decisions were not recorded in the database")
+
+# The filter shows only the skipped items.
+panel.state_filter.setCurrentIndex(panel.state_filter.findData("skip"))
+if panel.grid.item_count() != 1:
+    problems.append(
+        "the skipped filter showed %d items, expected 1" % panel.grid.item_count()
+    )
+if not all(i.is_skipped for i in panel.grid.items()):
+    problems.append("the skipped filter showed an item that is not skipped")
+
+# A skipped item can be reconsidered.
+combo = panel.grid.table.cellWidget(0, 2)
+combo.setCurrentIndex(combo.findData("accept"))
+if len(panel.skipped_items()) != 0 or len(panel.accepted_items()) != 2:
+    problems.append("a skipped item could not be reconsidered")
+
+# Back to everything.
+panel.state_filter.setCurrentIndex(0)
+if panel.grid.item_count() != len(names):
+    problems.append("the unfiltered view did not show every item")
+
+# Bulk decisions.
+panel.skip_all_button.click()
+if len(panel.skipped_items()) != len(names):
+    problems.append("skip all did not skip every item")
+panel.accept_all_button.click()
+if len(panel.accepted_items()) != len(names):
+    problems.append("accept all did not accept every item")
+
+# Only the accepted items become jobs. The skipped ones stay put.
+panel.skip_all_button.click()
+panel.grid.table.selectRow(0)
+panel.accept_button.click()
+created = panel.start_ingestion()
+print("jobs created:", created)
+if created != 1:
+    problems.append("starting the ingestion created %d jobs, expected 1" % created)
+
+jobs = conn.execute(
+    "SELECT job_config FROM jobs WHERE job_type = 'ingest_item' "
+    "ORDER BY created_at DESC LIMIT 1"
+).fetchone()
+if jobs is None:
+    problems.append("no ingestion job was created")
+elif "ingest_ui_a" not in jobs["job_config"]:
+    problems.append("the job was not for the accepted item")
+
+# The skipped file is still at its source.
+for name in names:
+    if not (review_dir / name).exists():
+        problems.append("the file %s left its source" % name)
+
+# The section is reachable from the navigation.
+from pam.ui.main_window import MainWindow, READY_SECTIONS, SECTIONS
+
+window = MainWindow()
+if "Ingestion" not in READY_SECTIONS:
+    problems.append("the Ingestion section is not enabled in the navigation")
+window.select_section("Ingestion")
+if window.nav.currentRow() != 2:
+    problems.append("the Ingestion section did not open")
+
+window.deleteLater()
+panel.deleteLater()
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("INGESTION_UI RESULT: FAIL")
+    sys.exit(1)
+print("INGESTION_UI RESULT: PASS")
+PY
+rc_ingestion_ui=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -2992,7 +3146,8 @@ echo "thumbnails exit: $rc_thumbnails"
 echo "ui exit: $rc_ui"
 echo "quick_search exit: $rc_quick_search"
 echo "search exit: $rc_search"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ]; then
+echo "ingestion_ui exit: $rc_ingestion_ui"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

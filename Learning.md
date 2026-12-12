@@ -282,6 +282,10 @@ You learn review-before-commit UI patterns that give users control before irreve
 
 **Check question:** Why show Pending as a separate state instead of just Accept and Skip?
 
+**What was built:** `src/pam/ui/ingestion/source_selector.py` picks the source — a typed or browsed directory, plus a list of removable devices read from the mount table on demand (not scanned in the background). `src/pam/ui/ingestion/review_grid.py` is the review table: one row per candidate, with the filename, size and a colour-coded combo box holding Accept / Skip / Pending. `src/pam/ui/ingestion/panel.py` is the section: it discovers the files, records every decision in the database through the Step 9 workflow, shows the count per state, filters the view by state, and creates ingestion jobs for the accepted items only. The Ingestion section is now enabled in the navigation. 38 new tests; the target script gained an INGESTION_UI section.
+
+**Differed from the plan:** the plan named four files; `src/pam/ui/ingestion/__init__.py` was added to make the package importable. The source is added without a forced source type, so a removable device keeps its filesystem-UUID identity rather than being labelled by its mount point.
+
 ## Step 23: Optical media ingestion with imaging fallback
 You learn progressive fallback strategies where fast methods are tried first and expensive recovery is used only when needed.
 

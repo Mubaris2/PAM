@@ -10,9 +10,9 @@ worth launching as a real tool.
 
 ## 1. What is built and working
 
-24 commits, 869 automated tests, one step per commit. Each step below is
-implemented, has its own tests, and is committed. Steps 1–21 of `PLAN.md` are
-done; 16 remain.
+24 commits, 907 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–22 of `PLAN.md` are
+done; 15 remain.
 
 | Step | Area | What it does | Where |
 | --- | --- | --- | --- |
@@ -37,6 +37,7 @@ done; 16 remain.
 | 19 | Archive UI | Virtual thumbnail grid, Image/Video filters, conditional preview/bulk panel | `src/pam/ui/` |
 | 20 | Quick search | Debounced text search over configurable metadata fields; the searched-field list is a setting | `src/pam/search/quick.py`, `src/pam/settings/search_fields.py` |
 | 21 | Advanced search | Image-focused query builder: tag Boolean logic, ranges over date/size/resolution/duration, saved queries | `src/pam/search/advanced.py`, `src/pam/ui/search/` |
+| 22 | Ingestion UI | Source selection, per-item Accept/Skip/Pending, bulk decisions, filter by state, commit accepted items | `src/pam/ui/ingestion/` |
 
 ### The safety rules are the point
 
@@ -58,23 +59,22 @@ These are implemented and tested, and they are the parts that must not regress:
 - Recovery reads the disk, not the job record. Destructive jobs are never
   replayed automatically.
 
-### The four UI sections that do not exist yet
+### The three UI sections that do not exist yet
 
-**Archive** and **Search** are built. The other four navigation entries are
-present but **disabled**, so the navigation is honest about what is finished
-rather than hiding it.
+**Archive**, **Search** and **Ingestion** are built. The other three
+navigation entries are present but **disabled**, so the navigation is honest
+about what is finished rather than hiding it.
 
 ---
 
 ## 2. What is *not* built yet
 
-Steps 20–37 of `PLAN.md` were all open when this was first written; Steps 20
-and 21 are now done. In rough order of how much they matter for a usable
-application:
+Steps 20–37 of `PLAN.md` were all open when this was first written; Steps
+20, 21 and 22 are now done. In rough order of how much they matter for a
+usable application:
 
 | Step | Missing piece | Consequence if you launch without it |
 | --- | --- | --- |
-| 22 | Ingestion UI | **You cannot add photos to PAM from the GUI.** The engine exists (`src/pam/ingestion/`) but there is no screen for it |
 | 23 | Optical media | CD/DVD imaging fallback is not available |
 | 24 | Extractor management | No screen to enable/disable extractors or re-extract |
 | 25 | Storage UI | **You cannot register a second disk from the GUI.** The engine exists but there is no screen for it |
@@ -93,8 +93,8 @@ application:
 
 ### The three blockers for a real launch
 
-1. **No way to get media in, out, or onto a second disk from the UI.**
-   Steps 22, 25 and 28. The logic underneath is written and tested, but a user
+1. **No way to get media onto a second disk, or out of the archive, from the
+   UI.** Steps 25 and 28. The logic underneath is written and tested, but a user
    cannot reach it. Today the only way to use PAM is the Python API or the
    target-validation script.
 2. **No portable catalogue (Step 31).** The specification calls this
@@ -179,7 +179,7 @@ tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
 `tests/target-report/` (gitignored). The final report is copied back into
 `tests/TARGET_REPORT.md`.
 
-At the moment it has 21 substantive sections (plus a header and a result
+At the moment it has 22 substantive sections (plus a header and a result
 summary), all passing here. It is expected to be run again on Mint after each
 remaining step, and its sections are extended with every step.
 
@@ -215,7 +215,7 @@ GUI currently exposes only browsing.
 ### 3.6 Running the tests
 
 ```fish
-./venv/bin/pytest tests/ -q                          # 869 tests
+./venv/bin/pytest tests/ -q                          # 907 tests
 QT_QPA_PLATFORM=offscreen ./venv/bin/pytest tests/ -q # if Qt complains
 ```
 
@@ -226,15 +226,13 @@ needed. `pytest` is in the `dev` extra.
 
 ## 4. Recommended order of work from here
 
-1. **Step 22** — the ingestion UI. This makes the application *usable*: without
-   ingestion there is nothing to browse.
-2. **Step 25 and 28** — storage and deletion UIs. These make the safety rules
+1. **Step 25 and 28** — storage and deletion UIs. These make the safety rules
    *reachable*, which is the whole point of the project.
-3. **Step 34** — the job monitor. Without it, every long operation is opaque.
-4. **Step 31** — the portable catalogue, because the specification refuses to
+2. **Step 34** — the job monitor. Without it, every long operation is opaque.
+3. **Step 31** — the portable catalogue, because the specification refuses to
    let it slip.
-5. Steps 23, 24, 26, 27, 29, 30, 32, 33, 35 as they become relevant.
-6. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
+4. Steps 23, 24, 26, 27, 29, 30, 32, 33, 35 as they become relevant.
+5. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
    These should be done *last*, when the feature set has stopped moving.
 
 ---

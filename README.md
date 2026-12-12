@@ -38,8 +38,8 @@ For the test suite:
 ./venv/bin/pam-gui                # open the application window
 ```
 
-The window opens on the Archive section. The Ingestion, Deletion, Catalogue and
-Storage sections are visible but disabled — they are not implemented yet.
+The window opens on the Archive section. The Deletion, Catalogue and Storage
+sections are visible but disabled — they are not implemented yet.
 
 Quick search is available in the Archive section: type in the search box to
 filter the grid by text. The fields it searches are configurable via the
@@ -50,6 +50,11 @@ The **Search** section is the advanced, image-focused search: a tag condition
 with Boolean logic, ranges over date, file size, resolution and duration, and
 queries that can be saved for reuse. Every criterion is combined with AND, and
 the query is shown as a sentence before you run it.
+
+The **Ingestion** section is where photos are added: choose a directory or a
+removable device, review what was found, and mark each item Accept, Skip or
+Pending. Only the accepted items become jobs — a skipped file stays exactly
+where it is, and a pending item is never acted on.
 
 ## Documentation
 
