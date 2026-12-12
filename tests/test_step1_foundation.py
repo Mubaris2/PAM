@@ -58,7 +58,7 @@ class TestMigrations:
             second = db.migrate()
         finally:
             db.close()
-        assert first == ["001_initial"]
+        assert first == ["001_initial", "002_tag_group_history"]
         assert second == []
 
     def test_migrate_records_version_and_name(self, tmp_path: Path) -> None:
@@ -71,7 +71,9 @@ class TestMigrations:
             ).fetchall()
         finally:
             db.close()
-        assert [(row["version"], row["name"]) for row in rows] == [(SCHEMA_VERSION, "initial")]
+        assert [(row["version"], row["name"]) for row in rows] == [
+            (1, "initial"), (SCHEMA_VERSION, "tag_group_history")
+        ]
 
     def test_migrate_creates_parent_directories(self, tmp_path: Path) -> None:
         target = tmp_path / "nested" / "deep" / "pam.db"
@@ -186,7 +188,7 @@ class TestBadInput:
             }
         finally:
             db.close()
-        assert versions == {SCHEMA_VERSION}
+        assert versions == set(range(1, SCHEMA_VERSION + 1))
 
     def test_connect_is_idempotent(self, tmp_path: Path) -> None:
         db = Database(tmp_path / "pam.db")

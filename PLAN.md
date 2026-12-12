@@ -114,7 +114,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can filter archive by multiple tags with AND requiring all tags present and OR requiring at least one tag present, and results match expected set logic.
   - Tag: [builder]
 
-- [ ] Step 17: Temporary tag groups with history and pinning
+- [x] Step 17: Temporary tag groups with history and pinning
   - Files: `src/pam/tags/groups.py`, `src/pam/tags/expressions.py`, `src/pam/tags/history.py`
   - Do: Implement temporary tag groups that represent union and intersection combinations. Store group expressions as structured data. Groups can be temporary and reusable. Maintain history of used group expressions. Allow pinning frequently used groups. Before deleting a tag, check for dependent groups and prompt user about impact. Never silently rewrite group expressions when constituent tag is deleted.
   - Done when: Can create temporary tag group with AND or OR logic, group appears in history, can pin group for reuse, and tag deletion checks dependencies and prompts user before proceeding.

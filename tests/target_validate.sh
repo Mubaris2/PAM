@@ -2170,6 +2170,131 @@ print("FILTERING RESULT: PASS")
 PY
 rc_filtering=${PIPESTATUS[0]}
 
+section "GROUPS"
+# Temporary tag groups on the real database: a group holds a structured
+# expression, using it records the expression in the history, a group can be
+# pinned, and deleting a tag never silently rewrites a dependent group.
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/groups.txt"
+import os, sys
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.tags import TagExpression, TagGroupService, TagRepository
+from pam.tags.history import ExpressionHistory
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+tags = TagRepository(conn)
+groups = TagGroupService(conn, repository=tags)
+history = ExpressionHistory(conn)
+
+problems = []
+
+holiday, _c = tags.create_if_missing("holiday")
+summer, _c = tags.create_if_missing("summer")
+
+print("== creating a group from an expression ==")
+group = groups.create_from_tags(
+    "Holiday in summer", [holiday.tag_id, summer.tag_id], mode="and"
+)
+print("group:", group.group_id, group.name)
+print("definition:", group.display_text(groups.tag_names()))
+if group.tag_ids != (holiday.tag_id, summer.tag_id):
+    problems.append("the group did not keep its tags")
+if "AND" not in group.display_text(groups.tag_names()):
+    problems.append("the definition is not shown readably")
+
+print("\n== an OR group is a union ==")
+union = groups.create_from_tags(
+    "Either holiday or summer", [holiday.tag_id, summer.tag_id], mode="or"
+)
+if union.expression.operator.value != "or":
+    problems.append("the OR group was not stored as a union")
+
+print("\n== using a group records it in the history ==")
+before = history.count()
+groups.use(group.group_id)
+after = history.count()
+print("history entries:", before, "->", after)
+if after != before + 1:
+    problems.append("using a group did not record it in the history")
+entries = history.list()
+if not entries:
+    problems.append("the history is empty")
+else:
+    print("the newest entry:", entries[0].display_text)
+
+print("\n== a group can be pinned for reuse ==")
+groups.pin(group.group_id)
+pinned = groups.get(group.group_id)
+print("pinned:", pinned.is_pinned, "temporary:", pinned.is_temporary)
+if not pinned.is_pinned:
+    problems.append("the group was not pinned")
+if pinned.is_temporary:
+    problems.append("a pinned group is still temporary")
+if not pinned.is_reusable:
+    problems.append("a pinned group is not reusable")
+
+print("\n== pinned groups are listed first ==")
+listed = groups.list()
+print("the first group:", listed[0].name)
+if listed[0].group_id != group.group_id:
+    problems.append("the pinned group is not listed first")
+if union.group_id not in [g.group_id for g in listed]:
+    problems.append("the unpinned group is missing from the list")
+
+print("\n== a tag deletion checks its dependencies first ==")
+report = groups.check_tag_deletion(summer.tag_id)
+print(report.warning_text())
+if not report.has_dependents:
+    problems.append("the dependent groups were not found")
+if "Holiday in summer" not in report.dependent_group_names:
+    problems.append("the warning does not name the dependent group")
+if "Holiday in summer" not in report.warning_text():
+    problems.append("the warning text does not name the dependent group")
+
+print("\n== deleting the tag does NOT rewrite the group ==")
+before_expr = groups.get(group.group_id).tag_ids
+tags.delete(summer.tag_id)
+after_group = groups.get(group.group_id)
+print("the expression before:", before_expr)
+print("the expression after: ", after_group.tag_ids)
+if after_group.tag_ids != before_expr:
+    problems.append("the group expression was silently rewritten")
+if summer.tag_id not in after_group.tag_ids:
+    problems.append("the deleted tag was edited out of the expression")
+print("the group status:", after_group.status(groups.tag_names()).value)
+if after_group.status(groups.tag_names()).value != "broken":
+    problems.append("the group was not reported as broken")
+
+print("\n== the other group is unaffected ==")
+print("the union still holds:", groups.get(union.group_id).tag_ids)
+if summer.tag_id not in groups.get(union.group_id).tag_ids:
+    problems.append("the second group was rewritten too")
+
+print("\n== a group can be deleted without touching the tags ==")
+groups.delete(union.group_id)
+if groups.get(union.group_id) is not None:
+    problems.append("the group was not deleted")
+if tags.get_by_id(holiday.tag_id) is None:
+    problems.append("deleting a group removed a tag")
+
+conn.close()
+if problems:
+    print("\nPROBLEMS:")
+    for p in problems:
+        print(" -", p)
+    print("GROUPS RESULT: FAIL")
+    sys.exit(1)
+print("GROUPS RESULT: PASS")
+PY
+rc_groups=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -2185,7 +2310,8 @@ echo "integrity exit: $rc_integrity"
 echo "tags exit: $rc_tags"
 echo "suggestions exit: $rc_suggestions"
 echo "filtering exit: $rc_filtering"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ]; then
+echo "groups exit: $rc_groups"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

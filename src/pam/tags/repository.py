@@ -98,13 +98,20 @@ class TagRepository:
             raise DuplicateTagError(cleaned)
         return updated
 
-    def delete(self, tag_id: str) -> int:
+    def delete(self, tag_id: str, force: bool = False) -> int:
         """Remove a tag and its assignments, returning what was removed.
 
         Deleting is destructive, so the caller is expected to have
         checked for dependent groups first. The database's foreign key
         takes the assignments with the tag, which is why this returns
         how many were dropped rather than leaving them orphaned.
+
+        A group that refers to this tag is *not* rewritten. Its
+        expression keeps naming the tag that no longer exists, and the
+        group is reported as broken instead. Silently editing the
+        expression away would change what the group means without the
+        user asking, and that kind of quiet change is impossible to
+        notice later.
         """
         assignments = self.count_for_tag(tag_id)
         self.connection.execute(
