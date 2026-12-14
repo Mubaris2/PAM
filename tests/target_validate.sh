@@ -4528,6 +4528,120 @@ print("PORTABLE_CATALOGUE RESULT: PASS")
 PY
 rc_portable_catalogue=${PIPESTATUS[0]}
 
+section "SETTINGS"
+# The centralised settings on the real target: the agreed defaults are
+# the defaults, a change is written out immediately, the file survives
+# a restart, and the settings screen is reachable from every section.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - <<'PY' 2>&1 | tee "$REPORT_DIR/settings.txt"
+import json
+import os
+import sys
+
+from PySide6.QtWidgets import QApplication, QPushButton
+
+from pam.settings import (
+    Appearance,
+    AppSettings,
+    BatchCompletion,
+    GridDensity,
+    NotificationLevel,
+    SettingsStore,
+)
+from pam.ui.main_window import MainWindow
+from pam.ui.settings.panel import SettingsPanel
+
+problems = []
+app = QApplication.instance() or QApplication([])
+
+config_dir = os.path.join(os.environ["XDG_CONFIG_HOME"], "pam")
+os.makedirs(config_dir, exist_ok=True)
+store = SettingsStore(config_dir)
+
+# -- the agreed defaults ----------------------------------------------------
+print("== the agreed defaults ==")
+settings = store.load()
+print("appearance:", settings.appearance.value)
+print("grid density:", settings.grid_density.value)
+print("notifications:", settings.notifications.value)
+print("batch completion:", settings.batch_completion.value)
+print("worker limit:", settings.worker_thread_limit)
+print("worker fraction:", settings.worker_fraction)
+
+if settings.appearance is not Appearance.SYSTEM:
+    problems.append("the appearance does not default to System")
+if settings.grid_density is not GridDensity.ADAPTIVE:
+    problems.append("the grid density does not default to Adaptive")
+if settings.notifications is not NotificationLevel.IMPORTANT_ONLY:
+    problems.append("the notifications do not default to Important only")
+if settings.batch_completion is not BatchCompletion.SUMMARY:
+    problems.append("the batch completion does not default to Summary")
+if settings.worker_thread_limit is not None:
+    problems.append("the worker limit does not default to automatic")
+if abs(settings.worker_fraction - 0.70) > 0.001:
+    problems.append("the worker fraction does not default to 70 percent")
+
+# -- a change persists immediately ------------------------------------------
+print("\n== a change persists immediately ==")
+panel = SettingsPanel(store=store)
+index = panel.appearance_panel.appearance_combo.findData("dark")
+panel.appearance_panel.appearance_combo.setCurrentIndex(index)
+
+index = panel.appearance_panel.density_combo.findData("compact")
+panel.appearance_panel.density_combo.setCurrentIndex(index)
+
+index = panel.notification_panel.notification_combo.findData("all")
+panel.notification_panel.notification_combo.setCurrentIndex(index)
+
+index = panel.notification_panel.batch_combo.findData("detailed")
+panel.notification_panel.batch_combo.setCurrentIndex(index)
+
+settings_path = os.path.join(config_dir, "settings.json")
+if not os.path.exists(settings_path):
+    problems.append("the settings file was not written")
+else:
+    with open(settings_path) as f:
+        data = json.load(f)
+    print("on disk:", json.dumps(data, sort_keys=True))
+    if data.get("appearance") != "dark":
+        problems.append("the appearance did not persist")
+    if data.get("grid_density") != "compact":
+        problems.append("the grid density did not persist")
+    if data.get("notifications") != "all":
+        problems.append("the notification level did not persist")
+    if data.get("batch_completion") != "detailed":
+        problems.append("the batch completion did not persist")
+
+# -- the settings survive a restart -----------------------------------------
+print("\n== the settings survive a restart ==")
+reloaded = SettingsStore(config_dir).load()
+print("appearance:", reloaded.appearance.value)
+if reloaded.appearance is not Appearance.DARK:
+    problems.append("the appearance did not survive a restart")
+if reloaded.grid_density is not GridDensity.COMPACT:
+    problems.append("the grid density did not survive a restart")
+
+# -- the screen is reachable from every section -----------------------------
+print("\n== the settings are reachable from every section ==")
+window = MainWindow()
+button = window.findChild(QPushButton, "open-settings")
+if button is None:
+    problems.append("there is no settings button")
+else:
+    print("settings button:", button.objectName())
+window.deleteLater()
+
+if problems:
+    print("\nPROBLEMS:")
+    for problem in problems:
+        print(" -", problem)
+    print("SETTINGS RESULT: FAIL")
+    sys.exit(1)
+print("SETTINGS RESULT: PASS")
+PY
+rc_settings=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -4558,7 +4672,9 @@ echo "deletion_ui exit: $rc_deletion_ui"
 echo "recovery_ui exit: $rc_recovery_ui"
 echo "catalogue exit: $rc_catalogue"
 echo "portable_catalogue exit: $rc_portable_catalogue"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ] && [ "$rc_bandwidth" -eq 0 ] && [ "$rc_deletion_ui" -eq 0 ] && [ "$rc_recovery_ui" -eq 0 ] && [ "$rc_catalogue" -eq 0 ] && [ "$rc_portable_catalogue" -eq 0 ]; then
+echo "settings exit: $rc_settings"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ] && [ "$rc_bandwidth" -eq 0 ] && [ "$rc_deletion_ui" -eq 0 ] && [ "$rc_recovery_ui" -eq 0 ] && [ "$rc_catalogue" -eq 0 ] && [ "$rc_portable_catalogue" -eq 0 ] && \
+[ "$rc_settings" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

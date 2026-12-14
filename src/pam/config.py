@@ -33,7 +33,13 @@ class AppConfig:
 
     @property
     def config_path(self) -> Path:
-        return self.config_dir / "settings.json"
+        """Where the *runtime* configuration is stored.
+
+        This is deliberately not `settings.json`: that file belongs to the
+        user's settings, written by :class:`pam.settings.SettingsStore`,
+        and the two must not overwrite each other.
+        """
+        return self.config_dir / "runtime.json"
 
     @property
     def log_path(self) -> Path:

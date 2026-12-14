@@ -20,7 +20,9 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QPushButton,
     QStackedWidget,
+    QToolBar,
     QWidget,
 )
 
@@ -114,6 +116,24 @@ class MainWindow(QMainWindow):
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         self.setCentralWidget(splitter)
+
+        # The settings are centralised and reachable from every section:
+        # a user who has to hunt through the navigation for a preference
+        # will simply not change it.
+        self.settings_button = QPushButton("Settings…")
+        self.settings_button.setObjectName("open-settings")
+        self.settings_button.clicked.connect(self.open_settings)
+        toolbar = QToolBar("Settings", self)
+        toolbar.setObjectName("settings-toolbar")
+        toolbar.addWidget(self.settings_button)
+        self.addToolBar(toolbar)
+
+    def open_settings(self) -> None:
+        """Open the settings dialog."""
+        from pam.ui.settings.panel import SettingsDialog
+
+        dialog = SettingsDialog(parent=self)
+        dialog.exec()
 
     def select_section(self, name: str) -> None:
         """Switch to a section by name."""

@@ -10,9 +10,9 @@ worth launching as a real tool.
 
 ## 1. What is built and working
 
-33 commits, 1222 automated tests, one step per commit. Each step below is
-implemented, has its own tests, and is committed. Steps 1–31 of `PLAN.md` are
-done; 6 remain.
+34 commits, 1258 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–32 of `PLAN.md` are
+done; 5 remain.
 
 | Step | Area | What it does | Where |
 | --- | --- | --- | --- |
@@ -47,6 +47,7 @@ done; 6 remain.
 | 29 | Recovery UI | Broken/missing copies with their healthy source, confirmed recovery, restored copies re-hashed before counting, critical-priority jobs | `src/pam/replication/recovery_workflow.py`, `src/pam/ui/deletion/recovery_panel.py` |
 | 30 | Catalogue generation | Filter the archive, generate a catalogue with the effective metadata and 128px WebP thumbnails, tracked as a Normal-priority job | `src/pam/catalogue/generator.py`, `src/pam/ui/catalogue/` |
 | 31 | Portable catalogue | **No encrypted portable catalogue.** This is a confirmed v1 requirement | `src/pam/catalogue/{encryption,portable,viewer}.py`, `src/pam/ui/catalogue/portable_panel.py` |
+| 32 | Settings panel | Centralised settings with the agreed defaults, persisted immediately, reachable from every section | `src/pam/settings/{models,persistence}.py`, `src/pam/ui/settings/` |
 
 ### The safety rules are the point
 
@@ -71,21 +72,21 @@ These are implemented and tested, and they are the parts that must not regress:
 ### The one UI section that does not exist yet
 
 **Archive**, **Search**, **Ingestion**, **Deletion**, **Catalogue** and
-**Storage** are all built, and every navigation entry is enabled. What is
-missing is not a section but a *feature inside* one: the settings screen
-(Step 32) has to be added.
+**Storage** are all built, every navigation entry is enabled, and the
+centralised **Settings** screen is reachable from the toolbar in any of
+them. What is missing is not a section but a *feature inside* one: a job
+monitor (Step 34), so long work is visible while it runs.
 
 ---
 
 ## 2. What is *not* built yet
 
 Steps 20–37 of `PLAN.md` were all open when this was first written; Steps
-20–31 are now done. In rough order of how much they matter for a usable
+20–32 are now done. In rough order of how much they matter for a usable
 application:
 
 | Step | Missing piece | Consequence if you launch without it |
 | --- | --- | --- |
-| 32 | Settings panel | No settings screen; quick-search fields are not configurable yet |
 | 33 | Navigation polish | Section routing, last-section persistence, visual indicator |
 | 34 | Job monitor | **No screen to see job progress or logs.** Jobs run but are invisible |
 | 35 | Desktop notifications | No notifications |
@@ -104,9 +105,8 @@ application:
 2. **No job monitor (Step 34).** If anything goes wrong during a long
    replication, the user has no way to see what happened. The job log is on
    disk, but nothing surfaces it.
-3. **No settings screen (Step 32).** The quick-search fields are configurable
-   only by editing a JSON file, and the other preferences (bandwidth,
-   extractors) are scattered across separate panels rather than one place.
+3. **No desktop notifications (Step 35).** A failed replication is only seen
+   if the user happens to be looking at the section that was doing it.
 
 ---
 
@@ -183,7 +183,7 @@ tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
 `tests/target-report/` (gitignored). The final report is copied back into
 `tests/TARGET_REPORT.md`.
 
-At the moment it has 31 substantive sections (plus a header and a result
+At the moment it has 32 substantive sections (plus a header and a result
 summary), all passing here. It is expected to be run again on Mint after each
 remaining step, and its sections are extended with every step.
 
@@ -195,10 +195,11 @@ remaining step, and its sections are extended with every step.
 ```
 
 The window opens on the Archive section. Every navigation entry is now
-enabled — **Catalogue** included. Everything else in this document applies to
-the *engine*; the GUI currently exposes browsing, searching, ingestion review,
-deletion review, recovery, catalogue generation, the portable catalogue and
-storage management.
+enabled — **Catalogue** included — and the **Settings…** button in the
+toolbar opens the centralised settings screen from any section. Everything
+else in this document applies to the *engine*; the GUI currently exposes
+browsing, searching, ingestion review, deletion review, recovery, catalogue
+generation, the portable catalogue and storage management.
 
 ### 3.5 Things to know about the code you may want to change
 
@@ -215,14 +216,15 @@ storage management.
   `002_tag_group_history.sql`; Step 21 added `003_saved_searches.sql`; Step 26
   added `004_cloud_providers.sql`; the Step 1 migration tests now expect all
   four.
-- **`AppConfig.save()` writes only a few keys** (`app_name`, `log_level`,
-  `worker_thread_limit`). Step 32 replaces this with a proper settings system,
-  so anything written to `settings.json` today will need migrating.
+- **Settings live in `~/.config/pam/settings.json`**, written by
+  `pam.settings.SettingsStore` on every change. The runtime configuration
+  (`app_name`, `log_level`, `worker_thread_limit`) is a separate file,
+  `~/.config/pam/runtime.json`, written by `AppConfig.save()`.
 
 ### 3.6 Running the tests
 
 ```fish
-./venv/bin/pytest tests/ -q                          # 1101 tests
+./venv/bin/pytest tests/ -q                          # 1258 tests
 QT_QPA_PLATFORM=offscreen ./venv/bin/pytest tests/ -q # if Qt complains
 ```
 
@@ -233,12 +235,10 @@ needed. `pytest` is in the `dev` extra.
 
 ## 4. Recommended order of work from here
 
-1. **Step 32** — the settings panel, so quick-search fields and the rest are
-   configurable from one place.
-2. **Step 34** — the job monitor. Without it, every long operation is opaque.
-3. **Step 33** — the navigation polish (last-section persistence, routing).
-4. Step 35 as it becomes relevant.
-5. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
+1. **Step 34** — the job monitor. Without it, every long operation is opaque.
+2. **Step 33** — the navigation polish (last-section persistence, routing).
+3. Step 35 as it becomes relevant.
+4. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
    These should be done *last*, when the feature set has stopped moving.
 
 ---

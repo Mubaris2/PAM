@@ -204,7 +204,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can generate encrypted portable catalogue package with password, package contains thumbnails and metadata, viewer unlocks package with password once per session, and viewer displays catalogue content independently.
   - Tag: [builder]
 
-- [ ] Step 32: Settings panel with centralized persistence
+- [x] Step 32: Settings panel with centralized persistence
   - Files: `src/pam/settings/__init__.py`, `src/pam/settings/models.py`, `src/pam/settings/persistence.py`, `src/pam/ui/settings/__init__.py`, `src/pam/ui/settings/appearance.py`, `src/pam/ui/settings/notifications.py`, `src/pam/ui/settings/batch.py`
   - Do: Implement centralized settings system stored in XDG config location. Settings include Appearance set to System, Thumbnail grid density set to Adaptive, Desktop notifications for Important notifications only, Batch completion shows Summary. Quick search fields configurable. Worker thread limit configurable with 70 percent default. Settings persist immediately on change. Provide Settings UI accessible from all sections.
   - Done when: Settings panel shows all configured options with correct defaults, changes persist immediately to config file, and settings are loaded on application start.
