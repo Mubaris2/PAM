@@ -301,6 +301,21 @@ class CloudPanel(QWidget):
         self.view.set_inventory(self.service.inventory())
         return f"{len(providers)} provider(s) known."
 
+    def bandwidth_manager(self):
+        """The bandwidth manager the cloud transfers use.
+
+        The settings panel needs this so that a limit the user sets is
+        the limit the transfers actually get, rather than a second
+        number in a second place.
+        """
+        return getattr(self.service, "manager", None)
+
+    def provider_names(self) -> list[str]:
+        """The providers PAM knows about."""
+        if self.service is None:
+            return []
+        return [provider.name for provider in self.service.providers.list_all()]
+
     def verify_provider(self, name: str) -> str:
         """Check a provider and its copies."""
         if self.service is None:

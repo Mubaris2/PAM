@@ -56,12 +56,14 @@ from pam.replication.models import Replica
 from pam.replication.reconciliation import StorageReconciler
 from pam.replication.repository import ReplicaRepository
 from pam.replication.state_machine import ReplicaState
-from pam.storage.cloud.service import CloudStorageService
+from pam.storage.cloud.service import CloudStorageService, build_cloud_service
 from pam.storage.local import LocalStorageDiscovery, StorageRegistry, ensure_archive_root
 from pam.storage.models import DetectedStorage, RegisteredStorage
 from pam.ui.storage.cloud_view import CloudPanel
 from pam.ui.storage.discovery_view import DiscoveryView, human_size
 from pam.ui.storage.replica_view import ReplicaView
+from pam.ui.settings.bandwidth_panel import BandwidthPanel
+from pam.settings.bandwidth import BandwidthStore
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +104,7 @@ class StoragePanel(QWidget):
             self.db_connection, registry=self.registry
         )
         self.skipped_store = skipped_store or SkippedStorageStore()
-        self.cloud_service = cloud_service or CloudStorageService(self.db_connection)
+        self.cloud_service = cloud_service or build_cloud_service(self.db_connection)
 
         self._detected: list[DetectedStorage] = []
         self._registered: list[RegisteredStorage] = []
@@ -187,10 +189,47 @@ class StoragePanel(QWidget):
         self.cloud_panel.messageChanged.connect(self.status.setText)
         self.tabs.addTab(self.cloud_panel, "Cloud")
 
+        # The bandwidth panel lives here because this is where the cloud
+        # transfers are set up: a limit the user sets must be the limit
+        # the transfers actually get, so the panel and the cloud tab
+        # share one manager.
+        self.bandwidth_panel = BandwidthPanel(
+            store=BandwidthStore(self._config_dir()),
+            manager=self.cloud_panel.bandwidth_manager(),
+            provider_names=self.cloud_panel.provider_names(),
+        )
+        self.bandwidth_panel.settingsChanged.connect(self._on_bandwidth_changed)
+        self.tabs.addTab(self.bandwidth_panel, "Bandwidth")
+
         layout = QVBoxLayout(self)
         layout.addLayout(top)
         layout.addWidget(self.tabs, 1)
         self.setObjectName("storage-panel")
+
+    def _on_bandwidth_changed(self, _settings) -> None:
+        """The user changed a bandwidth setting.
+
+        The cloud transfers use the same manager, so the new limit
+        applies to the next transfer without anything else being
+        rebuilt.
+        """
+        self.status.setText(
+            "The bandwidth settings were saved. They apply to the next transfer."
+        )
+
+    def _config_dir(self):
+        """The directory the settings live in.
+
+        The bandwidth settings have to be written where the cloud
+        service reads them from, or the limit the user sets would be a
+        different limit from the one the transfers use.
+        """
+        path = getattr(self.cloud_service, "config_dir", None)
+        if path is not None:
+            return path
+        from pam.config import AppConfig
+
+        return AppConfig.load().config_path.parent
 
     # -- entering the section --------------------------------------------
 

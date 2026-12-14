@@ -36,6 +36,7 @@ import enum
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pam.media.models import LogicalMedia
 from pam.replication.models import Replica
@@ -50,6 +51,9 @@ from pam.storage.cloud.rclone_adapter import (
     RemoteFile,
 )
 from pam.storage.models import StorageType
+
+if TYPE_CHECKING:  # pragma: no cover - only for the type checker
+    from pam.jobs.bandwidth import BandwidthManager
 
 logger = logging.getLogger(__name__)
 
@@ -128,12 +132,28 @@ class CloudStorageService:
         providers: ProviderRegistry | None = None,
         repository: ReplicaRepository | None = None,
         budget: BandwidthBudget | None = None,
+        manager: "BandwidthManager | None" = None,
+        config_dir=None,
     ):
         self.connection = connection
         self.adapter = adapter or RcloneAdapter(budget=budget)
         self.providers = providers or ProviderRegistry(connection)
         self.repository = repository or ReplicaRepository(connection)
         self.budget = budget or self.adapter.budget
+        #: The directory the settings live in, so the settings panel
+        #: writes where this service reads.
+        self.config_dir = config_dir
+        #: The bandwidth manager. It owns the budget and watches what
+        #: the transfers achieve, so the adaptive cap can follow the
+        #: link.
+        self.manager = manager
+        if self.manager is not None:
+            # The manager and the adapter must share one budget, or the
+            # limits the manager computes would not be the ones the
+            # transfers are actually given.
+            self.budget = self.manager.budget
+            self.adapter.budget = self.manager.budget
+            self.adapter.manager = self.manager
 
     # -- the provider list -------------------------------------------------
 
@@ -655,3 +675,41 @@ class CloudStorageService:
         from pam.storage.cloud.bandwidth import format_rate
 
         return format_rate(limit)
+
+
+def build_cloud_service(
+    connection,
+    config_dir=None,
+    adapter: RcloneAdapter | None = None,
+    manager=None,
+):
+    """Build a cloud service with the bandwidth settings already applied.
+
+    This is the one place where the three pieces are wired together:
+    the settings say what the user wants, the manager works out what
+    that means right now, and the adapter carries it out. Building
+    them separately is how a limit gets computed by one object and
+    applied by another — which is how a cap quietly stops being
+    respected.
+    """
+    from pam.jobs.bandwidth import BandwidthManager
+    from pam.settings.bandwidth import BandwidthStore
+
+    store = BandwidthStore(config_dir)
+    settings = store.load()
+
+    if manager is None:
+        manager = BandwidthManager()
+    manager.apply_settings(settings)
+
+    if adapter is None:
+        adapter = RcloneAdapter()
+    adapter.budget = manager.budget
+    adapter.manager = manager
+
+    return CloudStorageService(
+        connection,
+        adapter=adapter,
+        manager=manager,
+        config_dir=config_dir,
+    )

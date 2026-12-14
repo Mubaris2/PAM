@@ -174,7 +174,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can configure rclone provider, list remote files for inventory, upload media with bandwidth and concurrency limits respected, track cloud replicas separately, and verify cloud provider before counting copies.
   - Tag: [builder]
 
-- [ ] Step 27: Global internet bandwidth management
+- [x] Step 27: Global internet bandwidth management
   - Files: `src/pam/jobs/bandwidth.py`, `src/pam/settings/bandwidth.py`, `src/pam/ui/settings/bandwidth_panel.py`
   - Do: Implement adaptive global internet bandwidth budget with manual override. All cloud operations respect global cap. Allocate budget portions to active providers. Support dynamic borrowing where idle provider allocation is available to active providers while respecting global cap. Monitor actual bandwidth usage. Provide settings UI for manual bandwidth limit and per-provider allocation preferences.
   - Done when: Multiple cloud uploads respect global bandwidth cap, manual override works, idle provider allocation is borrowed by active providers, and settings allow configuring limits.

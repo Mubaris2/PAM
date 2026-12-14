@@ -35,6 +35,7 @@ import enum
 import json
 import logging
 import shutil
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Protocol
@@ -163,6 +164,47 @@ class UploadOutcome:
         return self.status is CloudStatus.OK
 
 
+@dataclass
+class TransferMeasurement:
+    """One transfer, timed so the adaptive cap can learn from it.
+
+    The measurement is handed to the bandwidth manager when the
+    transfer finishes. The bytes are the size of the file, which is
+    what the transfer was *for*; the time is what it actually took.
+    A transfer that failed still reports its time, because a provider
+    that is slow should not make PAM think the connection is slow.
+    """
+
+    #: The manager the measurement is reported to. It may be None,
+    #: which simply means the measurement is thrown away.
+    manager: object | None = None
+    #: The provider the transfer was against.
+    provider: str = ""
+    #: Which way the bytes were going.
+    direction: TransferDirection = TransferDirection.UPLOAD
+    #: How many bytes the transfer was for.
+    bytes_moved: int = 0
+    #: How long the transfer took, in seconds.
+    seconds: float = 0.0
+    #: Whether the measurement has been reported.
+    reported: bool = False
+
+    def finish(self, seconds: float) -> None:
+        """Report the measurement once the transfer is over."""
+        self.seconds = max(0.0, float(seconds))
+        if self.reported or self.manager is None:
+            return
+        self.reported = True
+        record = getattr(self.manager, "record", None)
+        if callable(record):
+            record(
+                self.provider,
+                self.bytes_moved,
+                self.seconds,
+                self.direction,
+            )
+
+
 class RcloneAdapter:
     """Runs rclone commands and turns their output into data."""
 
@@ -172,11 +214,16 @@ class RcloneAdapter:
         runner: CommandRunner | None = None,
         budget: BandwidthBudget | None = None,
         config_path: Path | str | None = None,
+        manager: object | None = None,
     ):
         self.executable = executable
         self.runner = runner or SubprocessRunner()
         self.budget = budget or BandwidthBudget()
         self.config_path = Path(config_path) if config_path else None
+        #: The bandwidth manager the transfers report to. It may be
+        #: None, in which case the transfers are still limited by the
+        #: budget but nothing is measured.
+        self.manager = manager
 
     # -- availability -----------------------------------------------------
 
@@ -217,8 +264,14 @@ class RcloneAdapter:
         self,
         arguments: list[str],
         timeout: int | None = DEFAULT_TIMEOUT,
+        measure: "TransferMeasurement | None" = None,
     ) -> CloudResult:
-        """Run an rclone command and classify the result."""
+        """Run an rclone command and classify the result.
+
+        When a ``measure`` is given, the command is timed and the
+        result is fed back to the bandwidth manager, so the adaptive cap
+        learns what the connection can actually do.
+        """
         if not self.is_available():
             return CloudResult(
                 status=CloudStatus.UNAVAILABLE,
@@ -226,7 +279,13 @@ class RcloneAdapter:
             )
 
         command = [self.executable] + self._global_args() + arguments
+
+        started = time.monotonic()
         result: CommandResult = self.runner.run(command, timeout=timeout)
+        elapsed = time.monotonic() - started
+
+        if measure is not None:
+            measure.finish(elapsed)
 
         if result.returncode == 0:
             return CloudResult(
@@ -495,7 +554,13 @@ class RcloneAdapter:
         target = f"{remote}:{destination}"
         arguments = ["copyto", str(src), target]
         arguments += self._transfer_args(provider or remote, TransferDirection.UPLOAD)
-        return self._run(arguments, timeout=3600)
+        measurement = TransferMeasurement(
+            manager=self.manager,
+            provider=provider or remote,
+            direction=TransferDirection.UPLOAD,
+            bytes_moved=src.stat().st_size,
+        )
+        return self._run(arguments, timeout=3600, measure=measurement)
 
     def unique_remote_path(self, remote: str, remote_path: str, name: str) -> str:
         """A path on the remote that does not collide with an existing file.
@@ -523,7 +588,25 @@ class RcloneAdapter:
         target = f"{remote}:{remote_path}"
         arguments = ["copyto", target, str(destination)]
         arguments += self._transfer_args(provider or remote, TransferDirection.DOWNLOAD)
-        return self._run(arguments, timeout=3600)
+
+        # The size is not known until the file has arrived, so the
+        # transfer is timed here rather than inside ``_run``.
+        measurement = TransferMeasurement(
+            manager=self.manager,
+            provider=provider or remote,
+            direction=TransferDirection.DOWNLOAD,
+        )
+        started = time.monotonic()
+        result = self._run(arguments, timeout=3600)
+        elapsed = time.monotonic() - started
+
+        if result.ok:
+            try:
+                measurement.bytes_moved = Path(destination).stat().st_size
+            except OSError:
+                measurement.bytes_moved = 0
+        measurement.finish(elapsed)
+        return result
 
     def delete(self, remote: str, remote_path: str) -> CloudResult:
         """Delete one file from a remote.

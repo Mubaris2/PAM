@@ -160,14 +160,22 @@ class BandwidthBudget:
         idle = self._idle_pool(allocations, active, direction)
 
         # What each active provider would claim if nothing held it back.
+        #
+        # A provider with no allocation of its own may use the whole
+        # global cap — it has no share of its own to be limited by, and
+        # the cap is still the ceiling. That is what makes it a
+        # *borrower* rather than an unlimited one.
         claims: dict[str, int] = {}
         for name in active:
-            base = allocations.get(name, ProviderLimits()).limit_for(direction) or 0
+            base = allocations.get(name, ProviderLimits()).limit_for(direction)
+            if base is None:
+                base = global_limit if global_limit is not None else idle
             claims[name] = base + idle
 
         total = sum(claims.values())
         if total <= global_limit:
-            return claims.get(provider, 0) or None
+            claim = claims.get(provider)
+            return claim if claim is not None else global_limit
 
         # The claims do not fit under the cap, so they are scaled down
         # together. The cap is the user's actual connection, and it is

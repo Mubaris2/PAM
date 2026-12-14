@@ -3684,6 +3684,134 @@ print("CLOUD RESULT: PASS")
 PY
 rc_cloud=${PIPESTATUS[0]}
 
+section "BANDWIDTH"
+# The adaptive global bandwidth budget: the manual override, the
+# per-provider allocations, and the borrowing of an idle provider's
+# share while the global cap is respected.
+#
+# The rule that must hold on every machine: the transfers together
+# never exceed the global cap.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" <<'PY' 2>&1 | tee "$REPORT_DIR/bandwidth.txt"
+import os
+import sys
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+from pam.db.schema import Database
+from pam.config import AppConfig
+from pam.jobs.bandwidth import BandwidthManager, BudgetMode
+from pam.settings.bandwidth import (
+    BandwidthMode as SettingsMode,
+    BandwidthSettings,
+    BandwidthStore,
+    ProviderAllocation,
+)
+from pam.storage.cloud.bandwidth import BandwidthBudget, ProviderLimits, TransferDirection
+
+problems = []
+notes = []
+app = QApplication.instance() or QApplication([])
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+
+settings_dir = config.config_path.parent
+
+# -- the manual override is the cap -----------------------------------------
+store = BandwidthStore(settings_dir)
+settings = BandwidthSettings()
+settings.set_mode(SettingsMode.MANUAL)
+settings.set_global_limit(2 * 1024**2)
+store.save(settings)
+
+manager = BandwidthManager()
+manager.apply_settings(store.load())
+if manager.mode is not BudgetMode.MANUAL:
+    problems.append("the manual mode was not applied")
+if manager.effective_global_limit() != 2 * 1024**2:
+    problems.append("the manual limit was not applied")
+print("manual limit:", manager.effective_global_limit())
+
+# -- the settings survive a round trip through the file ----------------------
+reloaded = BandwidthStore(settings_dir).load()
+if reloaded.mode != SettingsMode.MANUAL:
+    problems.append("the manual mode was not saved")
+if reloaded.global_bytes_per_second != 2 * 1024**2:
+    problems.append("the manual limit was not saved")
+print("settings file:", store.path())
+
+# -- several uploads never exceed the global cap ----------------------------
+budget = BandwidthBudget()
+budget.set_global_limit(10 * 1024**2)
+budget.set_provider_limits("provider-a", ProviderLimits(upload_bytes_per_second=6 * 1024**2))
+budget.set_provider_limits("provider-b", ProviderLimits(upload_bytes_per_second=6 * 1024**2))
+manager = BandwidthManager(budget=budget)
+manager.mark_active("provider-a")
+manager.mark_active("provider-b")
+total = manager.provider_limit("provider-a") + manager.provider_limit("provider-b")
+print("two active providers:", manager.provider_limit("provider-a"), "+", manager.provider_limit("provider-b"))
+if total > 10 * 1024**2:
+    problems.append("the global cap was exceeded by two active providers")
+
+# -- an idle provider's allocation is borrowed ------------------------------
+budget = BandwidthBudget()
+budget.set_global_limit(10 * 1024**2)
+budget.set_provider_limits("provider-a", ProviderLimits(upload_bytes_per_second=6 * 1024**2))
+budget.set_provider_limits("provider-b", ProviderLimits(upload_bytes_per_second=4 * 1024**2))
+manager = BandwidthManager(budget=budget)
+manager.mark_active("provider-a")
+borrowed = manager.provider_limit("provider-a")
+print("borrowed limit:", borrowed)
+if borrowed != 10 * 1024**2:
+    problems.append("an idle provider's allocation was not borrowed")
+
+# -- the adaptive cap follows what the transfers achieved --------------------
+manager = BandwidthManager(minimum_bytes_per_second=1024)
+manager.record("provider-a", 4 * 1024**2, 1.0)
+if manager.effective_global_limit() != 4 * 1024**2:
+    problems.append("the adaptive cap did not follow the measured speed")
+print("adaptive cap:", manager.effective_global_limit())
+
+# -- the cap reaches the transfer command -----------------------------------
+args = budget.rclone_bandwidth_args("provider-a")
+if args and not args[1].endswith("K"):
+    problems.append("the --bwlimit value is not in rclone's KiB/s form")
+print("rclone args:", args)
+
+# -- the settings panel is in the Storage section ---------------------------
+from pam.ui.storage.panel import StoragePanel
+
+panel = StoragePanel(database=db)
+titles = [panel.tabs.tabText(i) for i in range(panel.tabs.count())]
+print("storage tabs:", titles)
+if "Bandwidth" not in titles:
+    problems.append("the bandwidth settings tab is missing from the Storage section")
+
+# -- the panel and the cloud transfers share one manager ---------------------
+if panel.bandwidth_panel.manager is not panel.cloud_panel.bandwidth_manager():
+    problems.append("the bandwidth panel and the cloud transfers do not share a manager")
+
+db.close()
+
+if notes:
+    print("\nNOTES:")
+    for note in notes:
+        print(" -", note)
+if problems:
+    print("\nPROBLEMS:")
+    for problem in problems:
+        print(" -", problem)
+    print("BANDWIDTH RESULT: FAIL")
+    sys.exit(1)
+print("BANDWIDTH RESULT: PASS")
+PY
+rc_bandwidth=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -3709,7 +3837,8 @@ echo "optical exit: $rc_optical"
 echo "extractors exit: $rc_extractors"
 echo "storage exit: $rc_storage"
 echo "cloud exit: $rc_cloud"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ]; then
+echo "bandwidth exit: $rc_bandwidth"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ] && [ "$rc_bandwidth" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

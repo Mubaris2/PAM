@@ -10,9 +10,9 @@ worth launching as a real tool.
 
 ## 1. What is built and working
 
-28 commits, 1034 automated tests, one step per commit. Each step below is
-implemented, has its own tests, and is committed. Steps 1–26 of `PLAN.md` are
-done; 11 remain.
+29 commits, 1073 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–27 of `PLAN.md` are
+done; 10 remain.
 
 | Step | Area | What it does | Where |
 | --- | --- | --- | --- |
@@ -42,6 +42,7 @@ done; 11 remain.
 | 24 | Extractor management | Enable/disable extractors, availability and install hints, re-extract selected media; PAM never installs packages | `src/pam/metadata/installation.py`, `src/pam/ui/ingestion/extractors_panel.py` |
 | 25 | Storage management | Scan on entry, register/skip detected spaces, capacity and physical-disk grouping, per-space replica list with verification state | `src/pam/ui/storage/` |
 | 26 | Cloud storage | Optional rclone integration: multiple providers, capacity where reported, per-provider bandwidth/concurrency limits, inventory, auto-upload; only a verified provider counts toward the two-copy rule | `src/pam/storage/cloud/`, `src/pam/ui/storage/cloud_view.py` |
+| 27 | Bandwidth management | Adaptive global internet cap with a manual override, per-provider shares and concurrency, idle-allocation borrowing, usage measured from real transfers | `src/pam/jobs/bandwidth.py`, `src/pam/settings/bandwidth.py`, `src/pam/ui/settings/bandwidth_panel.py` |
 
 ### The safety rules are the point
 
@@ -75,12 +76,11 @@ hiding it.
 ## 2. What is *not* built yet
 
 Steps 20–37 of `PLAN.md` were all open when this was first written; Steps
-20–26 are now done. In rough order of how much they matter for a usable
+20–27 are now done. In rough order of how much they matter for a usable
 application:
 
 | Step | Missing piece | Consequence if you launch without it |
 | --- | --- | --- |
-| 27 | Bandwidth management | No global internet budget; per-provider limits exist but the global cap has no UI |
 | 28 | Deletion UI | **You cannot delete from the GUI.** The engine exists; the confirmation screen does not |
 | 29 | Recovery UI | No screen to re-copy from a healthy source |
 | 30 | Catalogue generation | No catalogue export |
@@ -180,7 +180,7 @@ tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
 `tests/target-report/` (gitignored). The final report is copied back into
 `tests/TARGET_REPORT.md`.
 
-At the moment it has 26 substantive sections (plus a header and a result
+At the moment it has 27 substantive sections (plus a header and a result
 summary), all passing here. It is expected to be run again on Mint after each
 remaining step, and its sections are extended with every step.
 
@@ -217,7 +217,7 @@ GUI currently exposes only browsing.
 ### 3.6 Running the tests
 
 ```fish
-./venv/bin/pytest tests/ -q                          # 1034 tests
+./venv/bin/pytest tests/ -q                          # 1073 tests
 QT_QPA_PLATFORM=offscreen ./venv/bin/pytest tests/ -q # if Qt complains
 ```
 
