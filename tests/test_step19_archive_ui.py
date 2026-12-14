@@ -463,7 +463,17 @@ class TestMainWindow:
         monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
         window = MainWindow()
 
-        built = {"Archive", "Search", "Ingestion", "Deletion", "Storage"}
+        # Every section has a real implementation now, so every entry
+        # is enabled. The test stays as the guard against a section
+        # being added to the navigation without being built.
+        built = {
+            "Archive",
+            "Search",
+            "Ingestion",
+            "Deletion",
+            "Catalogue",
+            "Storage",
+        }
         for row in range(window.nav.count()):
             item = window.nav.item(row)
             enabled = bool(item.flags() & Qt.ItemIsEnabled)

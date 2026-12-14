@@ -4,9 +4,10 @@ The navigation order is fixed by the specification, so it is a plain
 list rather than something clever: Archive, Search, Ingestion,
 Deletion, Catalogue, Storage.
 
-Sections other than Archive, Search, Ingestion, Deletion and Storage are
-placeholders. They are shown as disabled rather than hidden, because a
-navigation that silently drops things looks broken rather than unfinished.
+Sections other than Archive, Search, Ingestion, Deletion, Catalogue and
+Storage are placeholders. They are shown as disabled rather than hidden,
+because a navigation that silently drops things looks broken rather than
+unfinished.
 """
 
 from __future__ import annotations
@@ -24,8 +25,9 @@ from PySide6.QtWidgets import (
 )
 
 
-#: The sections in the agreed order. Only the Archive, Search and
-#: Ingestion sections are implemented; the rest are placeholders.
+#: The sections in the agreed order. Every section has a real
+#: implementation; the list is the specification's order, not a
+#: preference.
 SECTIONS: tuple[str, ...] = (
     "Archive",
     "Search",
@@ -37,7 +39,7 @@ SECTIONS: tuple[str, ...] = (
 
 #: The sections that have a real implementation.
 READY_SECTIONS: frozenset[str] = frozenset(
-    {"Archive", "Search", "Ingestion", "Deletion", "Storage"}
+    {"Archive", "Search", "Ingestion", "Deletion", "Catalogue", "Storage"}
 )
 
 
@@ -62,6 +64,7 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.deletion_panel = None
         self.storage_panel = None
+        self.catalogue_panel = None
         for name in SECTIONS:
             if name == "Archive":
                 from pam.ui.archive.browser import ArchiveBrowser
@@ -80,6 +83,11 @@ class MainWindow(QMainWindow):
 
                 self.deletion_panel = DeletionPanel(parent=self)
                 self.pages.addWidget(self.deletion_panel)
+            elif name == "Catalogue":
+                from pam.ui.catalogue.panel import CataloguePanel
+
+                self.catalogue_panel = CataloguePanel(parent=self)
+                self.pages.addWidget(self.catalogue_panel)
             elif name == "Storage":
                 from pam.ui.storage.panel import StoragePanel
 

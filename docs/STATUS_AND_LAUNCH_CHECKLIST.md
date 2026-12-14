@@ -10,9 +10,9 @@ worth launching as a real tool.
 
 ## 1. What is built and working
 
-31 commits, 1138 automated tests, one step per commit. Each step below is
-implemented, has its own tests, and is committed. Steps 1–29 of `PLAN.md` are
-done; 8 remain.
+32 commits, 1175 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–30 of `PLAN.md` are
+done; 7 remain.
 
 | Step | Area | What it does | Where |
 | --- | --- | --- | --- |
@@ -45,6 +45,7 @@ done; 8 remain.
 | 27 | Bandwidth management | Adaptive global internet cap with a manual override, per-provider shares and concurrency, idle-allocation borrowing, usage measured from real transfers | `src/pam/jobs/bandwidth.py`, `src/pam/settings/bandwidth.py`, `src/pam/ui/settings/bandwidth_panel.py` |
 | 28 | Deletion UI | Candidates with source path and verified-copy count, explicit per-item confirmation, per-file results, visible tombstones, one Yes/No for a reconnect batch | `src/pam/ui/deletion/` |
 | 29 | Recovery UI | Broken/missing copies with their healthy source, confirmed recovery, restored copies re-hashed before counting, critical-priority jobs | `src/pam/replication/recovery_workflow.py`, `src/pam/ui/deletion/recovery_panel.py` |
+| 30 | Catalogue generation | Filter the archive, generate a catalogue with the effective metadata and 128px WebP thumbnails, tracked as a Normal-priority job | `src/pam/catalogue/generator.py`, `src/pam/ui/catalogue/` |
 
 ### The safety rules are the point
 
@@ -68,22 +69,21 @@ These are implemented and tested, and they are the parts that must not regress:
 
 ### The one UI section that does not exist yet
 
-**Archive**, **Search**, **Ingestion**, **Deletion** and **Storage** are
-built. The remaining navigation entry (**Catalogue**) is present but
-**disabled**, so the navigation is honest about what is finished rather than
-hiding it.
+**Archive**, **Search**, **Ingestion**, **Deletion**, **Catalogue** and
+**Storage** are all built, and every navigation entry is enabled. What is
+missing is not a section but a *feature inside* one: the portable
+catalogue (Step 31) has to be added to the Catalogue section.
 
 ---
 
 ## 2. What is *not* built yet
 
 Steps 20–37 of `PLAN.md` were all open when this was first written; Steps
-20–29 are now done. In rough order of how much they matter for a usable
+20–30 are now done. In rough order of how much they matter for a usable
 application:
 
 | Step | Missing piece | Consequence if you launch without it |
 | --- | --- | --- |
-| 30 | Catalogue generation | No catalogue export |
 | 31 | Portable catalogue | **No encrypted portable catalogue.** This is a confirmed v1 requirement |
 | 32 | Settings panel | No settings screen; quick-search fields are not configurable yet |
 | 33 | Navigation polish | Section routing, last-section persistence, visual indicator |
@@ -183,7 +183,7 @@ tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
 `tests/target-report/` (gitignored). The final report is copied back into
 `tests/TARGET_REPORT.md`.
 
-At the moment it has 29 substantive sections (plus a header and a result
+At the moment it has 30 substantive sections (plus a header and a result
 summary), all passing here. It is expected to be run again on Mint after each
 remaining step, and its sections are extended with every step.
 
@@ -194,10 +194,10 @@ remaining step, and its sections are extended with every step.
 ./venv/bin/pam-gui                # open the window
 ```
 
-The window opens on the Archive section. The **Catalogue** entry is visible
-but disabled. Everything else in this document applies to the *engine*; the
-GUI currently exposes browsing, searching, ingestion review, deletion
-review, recovery and storage management.
+The window opens on the Archive section. Every navigation entry is now
+enabled — **Catalogue** included. Everything else in this document applies to
+the *engine*; the GUI currently exposes browsing, searching, ingestion review,
+deletion review, recovery, catalogue generation and storage management.
 
 ### 3.5 Things to know about the code you may want to change
 
@@ -232,12 +232,12 @@ needed. `pytest` is in the `dev` extra.
 
 ## 4. Recommended order of work from here
 
-1. **Step 30** — the catalogue generation workflow, which also brings the last
-   disabled navigation entry to life.
+1. **Step 31** — the portable catalogue, because the specification refuses to
+   let it slip. The catalogue export it builds on (Step 30) is done.
 2. **Step 34** — the job monitor. Without it, every long operation is opaque.
-3. **Step 31** — the portable catalogue, because the specification refuses to
-   let it slip.
-4. Steps 32, 33, 35 as they become relevant.
+3. **Step 32** — the settings panel, so quick-search fields and the rest are
+   configurable from one place.
+4. Steps 33, 35 as they become relevant.
 5. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
    These should be done *last*, when the feature set has stopped moving.
 

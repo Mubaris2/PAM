@@ -4222,6 +4222,148 @@ print("RECOVERY_UI RESULT: PASS")
 PY
 rc_recovery_ui=${PIPESTATUS[0]}
 
+section "CATALOGUE"
+# The Catalogue section on the real target: the filter narrows the
+# archive, the Generate button writes a catalogue with the metadata and
+# 128px WebP thumbnails of the filtered items, the originals are never
+# included, and the work is tracked as a Normal priority job.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/catalogue.txt"
+import hashlib
+import json
+import os
+import sys
+
+from PySide6.QtWidgets import QApplication
+
+from pam.catalogue import CatalogueGenerator, CatalogueStatus
+from pam.catalogue.generator import read_catalogue
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.jobs.models import Priority
+from pam.media import MediaService
+from pam.ui.catalogue.panel import CataloguePanel
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+problems = []
+app = QApplication.instance() or QApplication([])
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+
+# -- a source image with unique content -------------------------------------
+print("== make a source image ==")
+from PIL import Image
+
+src_dir = os.path.join(source, "catalogue")
+os.makedirs(src_dir, exist_ok=True)
+original = os.path.join(src_dir, "step30_catalogue.jpg")
+Image.new("RGB", (640, 480), "teal").save(original, format="JPEG")
+with open(original, "rb") as f:
+    content = f.read()
+
+media, _ = MediaService(conn).register_file(
+    original, hashlib.sha256(content).hexdigest()
+)
+print("media:", media.media_id)
+
+# -- the generator ----------------------------------------------------------
+print("\n== generate a catalogue ==")
+out_dir = os.path.join(disk1, "step30_catalogue")
+os.makedirs(out_dir, exist_ok=True)
+generator = CatalogueGenerator(conn)
+report = generator.generate([media.media_id], out_dir)
+print(report.summary())
+
+index = os.path.join(out_dir, "catalogue.json")
+if not os.path.exists(index):
+    problems.append("no catalogue.json was written")
+else:
+    payload = read_catalogue(out_dir)
+    print("items:", len(payload["items"]))
+    if len(payload["items"]) != 1:
+        problems.append("the catalogue did not hold this section's item")
+    else:
+        entry = payload["items"][0]
+        print("filename:", entry["filename"])
+        print("thumbnail:", entry["thumbnail"])
+        if entry["media_id"] != media.media_id:
+            problems.append("the catalogue held the wrong item")
+        if not entry["thumbnail"]:
+            problems.append("the catalogue held no thumbnail")
+        elif not os.path.exists(os.path.join(out_dir, entry["thumbnail"])):
+            problems.append("the thumbnail named in the index is not there")
+
+    # The original media is never included.
+    for root, _dirs, files in os.walk(out_dir):
+        for name in files:
+            if name.lower().endswith((".jpg", ".jpeg", ".png", ".mp4", ".mov")):
+                problems.append("the catalogue contains an original media file: %s" % name)
+
+    # The thumbnail is 128px WebP.
+    thumb_path = os.path.join(out_dir, payload["items"][0]["thumbnail"])
+    if os.path.exists(thumb_path):
+        with Image.open(thumb_path) as image:
+            print("thumbnail format:", image.format, "size:", image.size)
+            if image.format != "WEBP":
+                problems.append("the thumbnail is not a WebP")
+            if max(image.size) > 128:
+                problems.append("the thumbnail is larger than 128px")
+
+# -- the job ----------------------------------------------------------------
+print("\n== the generation was tracked as a job ==")
+if report.job_id is None:
+    problems.append("the generation was not tracked as a job")
+else:
+    job = generator.scheduler.get(report.job_id)
+    print("job priority:", job.priority.value)
+    print("job state:", job.state.value)
+    if job.priority is not Priority.NORMAL:
+        problems.append("the catalogue job was not normal priority")
+
+# -- the panel --------------------------------------------------------------
+print("\n== the panel generates a catalogue ==")
+panel = CataloguePanel(database=db)
+panel.filter_view.refresh()
+panel.output_edit.setText(out_dir)
+
+panel_report = panel.generate()
+if panel_report is None:
+    problems.append("the panel did not generate a catalogue")
+else:
+    print(panel.summary.text())
+    print("results:", len(panel.results()))
+    if len(panel.results()) < 1:
+        problems.append("the panel reported no results")
+    print("job:", panel.job_label.text())
+
+# -- the section is in the navigation ---------------------------------------
+print("\n== the section is in the navigation ==")
+from pam.ui.main_window import READY_SECTIONS, SECTIONS
+
+if "Catalogue" not in SECTIONS:
+    problems.append("the Catalogue section is not in the navigation")
+elif "Catalogue" not in READY_SECTIONS:
+    problems.append("the Catalogue section is still disabled")
+else:
+    print("catalogue page:", panel.objectName())
+
+db.close()
+
+if problems:
+    print("\nPROBLEMS:")
+    for problem in problems:
+        print(" -", problem)
+    print("CATALOGUE RESULT: FAIL")
+    sys.exit(1)
+print("CATALOGUE RESULT: PASS")
+PY
+rc_catalogue=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -4250,7 +4392,8 @@ echo "cloud exit: $rc_cloud"
 echo "bandwidth exit: $rc_bandwidth"
 echo "deletion_ui exit: $rc_deletion_ui"
 echo "recovery_ui exit: $rc_recovery_ui"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ] && [ "$rc_bandwidth" -eq 0 ] && [ "$rc_deletion_ui" -eq 0 ] && [ "$rc_recovery_ui" -eq 0 ]; then
+echo "catalogue exit: $rc_catalogue"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ] && [ "$rc_bandwidth" -eq 0 ] && [ "$rc_deletion_ui" -eq 0 ] && [ "$rc_recovery_ui" -eq 0 ] && [ "$rc_catalogue" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

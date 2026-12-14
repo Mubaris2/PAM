@@ -192,7 +192,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Recovery panel shows media with insufficient verified replicas, user selects items and confirms recovery, recovery jobs execute and report results, and restored replicas are verified before counting as healthy.
   - Tag: [builder]
 
-- [ ] Step 30: Catalogue generation workflow
+- [x] Step 30: Catalogue generation workflow
   - Files: `src/pam/catalogue/__init__.py`, `src/pam/catalogue/generator.py`, `src/pam/ui/catalogue/panel.py`, `src/pam/ui/catalogue/filter_view.py`
   - Do: Implement Catalogue section UI with filter interface matching Archive section. User applies filters to select media subset. Generate Catalogue button creates catalogue export containing filtered media metadata and 128px WebP thumbnails. Export catalogue as structured format with metadata and thumbnail files. Track catalogue generation as Normal priority job. Report generation results.
   - Done when: Catalogue section allows filtering media, generate button creates catalogue with metadata and 128px WebP thumbnails for filtered items, and generation progress is tracked as job.
