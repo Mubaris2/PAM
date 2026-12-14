@@ -3381,6 +3381,165 @@ print("EXTRACTORS RESULT: PASS")
 PY
 rc_extractors=${PIPESTATUS[0]}
 
+section "STORAGE"
+# The Storage section: discovery on entry, register or skip, replica
+# counts and states, and a scan that re-checks the bytes.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - <<'PY' 2>&1 | tee "$REPORT_DIR/storage.txt"
+import os
+import shutil
+import sys
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+from pam.db.schema import Database
+from pam.config import AppConfig
+from pam.replication.repository import ReplicaRepository
+from pam.replication.state_machine import ReplicaState
+from pam.storage.local import LocalStorageDiscovery, StorageRegistry
+from pam.ui.storage.discovery_view import DiscoveryView
+from pam.ui.storage.panel import SkippedStorageStore, StoragePanel
+from pam.ui.storage.replica_view import ReplicaView
+
+problems = []
+notes = []
+app = QApplication.instance() or QApplication([])
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+
+# -- the section is in the navigation and is enabled -----------------------
+from pam.ui.main_window import READY_SECTIONS, SECTIONS
+
+if "Storage" not in SECTIONS:
+    problems.append("Storage is not in the navigation")
+if "Storage" not in READY_SECTIONS:
+    problems.append("the Storage section is still disabled")
+
+# -- discovery happens on entry, not continuously --------------------------
+discovery = LocalStorageDiscovery()
+registry = StorageRegistry(db.connect())
+panel = StoragePanel(
+    database=db,
+    discovery=discovery,
+    registry=registry,
+    skipped_store=SkippedStorageStore(config.config_path.parent / "skipped_storage.json"),
+)
+panel.on_enter()
+print("detected spaces:", len(panel.detected_spaces()))
+if len(panel.detected_spaces()) == 0:
+    notes.append("no mounted storage was detected on this machine")
+
+# -- the registered table shows the capacity and the replica counts --------
+panel._refresh_registered()
+if panel.registered_table.columnCount() < 7:
+    problems.append("the registered storage table is missing its columns")
+print("registered spaces:", len(panel.registered_spaces()))
+
+# -- a registered space shows its replica count and states ----------------
+# A space is only registered if it can be written to, so an unwritable
+# one must never be marked verified.
+mounted = [
+    space
+    for space in panel.detected_spaces()
+    if space.mount_path and Path(space.mount_path).exists() and os.access(space.mount_path, os.W_OK)
+]
+if mounted:
+    target = mounted[0]
+    panel.register_space(target.storage_id)
+    registered = [s for s in panel.registered_spaces() if s.storage_id == target.storage_id]
+    if not registered:
+        problems.append("the registered space did not appear in the list")
+    else:
+        if not registered[0].is_available:
+            problems.append("a present space was marked unavailable")
+        if not registered[0].is_verified:
+            problems.append("a writable space was not marked verified")
+        print("registered:", registered[0].storage_id, "verified:", registered[0].is_verified)
+else:
+    notes.append("no writable mounted space, so registration was not exercised")
+
+# -- the replica view shows the verification state ------------------------
+view = ReplicaView()
+view.set_replicas(
+    [
+        type("R", (), {
+            "media_id": "media-1",
+            "storage_id": "s1",
+            "replica_path": "/tmp/a.jpg",
+            "state": ReplicaState.VERIFIED,
+            "verified_at": "2026-01-01T00:00:00.000Z",
+            "state_detail": None,
+        })(),
+        type("R", (), {
+            "media_id": "media-2",
+            "storage_id": "s1",
+            "replica_path": "/tmp/b.jpg",
+            "state": ReplicaState.CORRUPTED,
+            "verified_at": None,
+            "state_detail": None,
+        })(),
+    ],
+    "test",
+)
+if view.table.item(0, 2).text() != "verified":
+    problems.append("the replica view does not show the verified state")
+if view.table.item(1, 2).text() != "corrupted":
+    problems.append("the replica view does not show the corrupted state")
+if view.verified_count() != 1:
+    problems.append("the replica view counts more than the verified replicas")
+
+# -- a space that went away stops being available -------------------------
+# The real machine's mounts are not touched; this checks the rule using
+# a registered space that points at a path that does not exist.
+db.connect().execute(
+    "INSERT OR REPLACE INTO storage_spaces (storage_id, display_name, storage_type, "
+    "physical_device_id, mount_path, is_available, is_selected, is_verified) "
+    "VALUES (?,?,?,?,?,1,0,1)",
+    ("fs:gone-check", "gone-check", "local", "disk-gone", "/nonexistent/pam-check",),
+)
+db.connect().commit()
+panel.scan()
+row = db.connect().execute(
+    "SELECT is_available FROM storage_spaces WHERE storage_id = 'fs:gone-check'"
+).fetchone()
+if row is None:
+    problems.append("the test storage space was not registered")
+elif row["is_available"]:
+    problems.append("a space whose mount point is gone is still marked available")
+db.connect().execute("DELETE FROM storage_spaces WHERE storage_id = 'fs:gone-check'")
+db.connect().commit()
+
+# -- the scan button refreshes the discovery ------------------------------
+before = len(panel.detected_spaces())
+panel.scan()
+after = len(panel.detected_spaces())
+print("scan:", before, "->", after)
+
+# -- PAM never formats or mounts anything ---------------------------------
+if shutil.which("mkfs.ext4") is not None:
+    notes.append("mkfs.ext4 is on this machine; PAM does not call it")
+
+panel.deleteLater()
+db.close()
+
+if notes:
+    print("\nNOTES:")
+    for note in notes:
+        print(" -", note)
+if problems:
+    print("\nPROBLEMS:")
+    for problem in problems:
+        print(" -", problem)
+    print("STORAGE RESULT: FAIL")
+    sys.exit(1)
+print("STORAGE RESULT: PASS")
+PY
+rc_storage=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -3404,7 +3563,8 @@ echo "search exit: $rc_search"
 echo "ingestion_ui exit: $rc_ingestion_ui"
 echo "optical exit: $rc_optical"
 echo "extractors exit: $rc_extractors"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ]; then
+echo "storage exit: $rc_storage"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

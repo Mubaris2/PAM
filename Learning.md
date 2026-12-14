@@ -313,6 +313,8 @@ You learn discovery-on-demand patterns that avoid continuous background scanning
 
 **Check question:** Why discover storage only when entering the Storage section instead of continuously scanning?
 
+**What was built:** `src/pam/ui/storage/` holds the Storage section: `discovery_view.py` lists the detected spaces with their mount point, device, filesystem, capacity and the physical disk each one belongs to (so two partitions of one disk look like one device); `replica_view.py` shows the copies on the selected space with their state, where only `verified` counts; `panel.py` ties them together — it scans when the section is entered (and when the Scan button is pressed), lets the user register or skip each detected space (a skipped space is remembered in the config directory so it is not offered again), marks a registered space verified only when it is actually writable, re-checks the replica bytes on every scan, and marks a space that has gone away as unavailable so its copies stop counting. The section is now enabled in the navigation. Nothing differed from the plan.
+
 ## Step 26: Cloud provider integration with rclone
 You learn how to wrap external tools that handle complex authentication and protocol variations across dozens of providers.
 

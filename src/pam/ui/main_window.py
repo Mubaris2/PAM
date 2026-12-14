@@ -4,9 +4,9 @@ The navigation order is fixed by the specification, so it is a plain
 list rather than something clever: Archive, Search, Ingestion,
 Deletion, Catalogue, Storage.
 
-Sections other than Archive, Search and Ingestion are placeholders. They are
-shown as disabled rather than hidden, because a navigation that silently drops
-things looks broken rather than unfinished.
+Sections other than Archive, Search, Ingestion and Storage are placeholders.
+They are shown as disabled rather than hidden, because a navigation that
+silently drops things looks broken rather than unfinished.
 """
 
 from __future__ import annotations
@@ -36,7 +36,9 @@ SECTIONS: tuple[str, ...] = (
 )
 
 #: The sections that have a real implementation.
-READY_SECTIONS: frozenset[str] = frozenset({"Archive", "Search", "Ingestion"})
+READY_SECTIONS: frozenset[str] = frozenset(
+    {"Archive", "Search", "Ingestion", "Storage"}
+)
 
 
 class MainWindow(QMainWindow):
@@ -71,10 +73,15 @@ class MainWindow(QMainWindow):
                 from pam.ui.ingestion.panel import IngestionPanel
 
                 self.pages.addWidget(IngestionPanel(parent=self))
+            elif name == "Storage":
+                from pam.ui.storage.panel import StoragePanel
+
+                self.pages.addWidget(StoragePanel(parent=self))
             else:
                 self.pages.addWidget(_placeholder(name))
 
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.nav.currentRowChanged.connect(self._on_section_changed)
         self.nav.setCurrentRow(SECTIONS.index("Archive"))
 
         splitter = _horizontal(self.nav, self.pages)
@@ -87,6 +94,20 @@ class MainWindow(QMainWindow):
         if name not in SECTIONS:
             return
         self.nav.setCurrentRow(SECTIONS.index(name))
+
+    def _on_section_changed(self, row: int) -> None:
+        """Tell a section that the user has arrived.
+
+        The Storage section discovers storage when it is entered, rather
+        than continuously in the background, so it gets told when it
+        becomes visible.
+        """
+        if not 0 <= row < len(SECTIONS):
+            return
+        page = self.pages.widget(row)
+        on_enter = getattr(page, "on_enter", None)
+        if callable(on_enter):
+            on_enter()
 
 
 def _placeholder(name: str) -> QWidget:

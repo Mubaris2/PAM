@@ -162,7 +162,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Extractor panel shows ExifTool and FFprobe with enabled and availability status, user can toggle enabled state, unavailable extractors show installation hint, and re-extract runs for selected items.
   - Tag: [builder]
 
-- [ ] Step 25: Storage management UI
+- [x] Step 25: Storage management UI
   - Files: `src/pam/ui/storage/__init__.py`, `src/pam/ui/storage/panel.py`, `src/pam/ui/storage/discovery_view.py`, `src/pam/ui/storage/replica_view.py`
   - Do: Implement Storage section that discovers available storage when user enters this section not continuously. Display detected devices and partitions with capacity and physical device grouping. User can register or skip each detected storage. Show registered storage spaces with selection state, capacity, and replica count. Display per-storage replica list with verification status. Provide scan button to refresh storage discovery and replica verification.
   - Done when: Entering Storage section discovers available devices, user can register or skip detected storage, registered storage shows replica counts and states, and scan button refreshes discovery and verification.

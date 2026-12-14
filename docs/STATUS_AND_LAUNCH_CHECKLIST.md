@@ -10,9 +10,9 @@ worth launching as a real tool.
 
 ## 1. What is built and working
 
-26 commits, 964 automated tests, one step per commit. Each step below is
-implemented, has its own tests, and is committed. Steps 1–24 of `PLAN.md` are
-done; 13 remain.
+27 commits, 981 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–25 of `PLAN.md` are
+done; 12 remain.
 
 | Step | Area | What it does | Where |
 | --- | --- | --- | --- |
@@ -40,6 +40,7 @@ done; 13 remain.
 | 22 | Ingestion UI | Source selection, per-item Accept/Skip/Pending, bulk decisions, filter by state, commit accepted items | `src/pam/ui/ingestion/` |
 | 23 | Optical media | Direct read first, `ddrescue` imaging fallback, per-origin file lists, unreadable portions reported | `src/pam/ingestion/optical.py`, `imaging.py`, `src/pam/ui/ingestion/optical_panel.py` |
 | 24 | Extractor management | Enable/disable extractors, availability and install hints, re-extract selected media; PAM never installs packages | `src/pam/metadata/installation.py`, `src/pam/ui/ingestion/extractors_panel.py` |
+| 25 | Storage management | Scan on entry, register/skip detected spaces, capacity and physical-disk grouping, per-space replica list with verification state | `src/pam/ui/storage/` |
 
 ### The safety rules are the point
 
@@ -61,25 +62,23 @@ These are implemented and tested, and they are the parts that must not regress:
 - Recovery reads the disk, not the job record. Destructive jobs are never
   replayed automatically.
 
-### The three UI sections that do not exist yet
+### The two UI sections that do not exist yet
 
-**Archive**, **Search** and **Ingestion** are built. The other three
-navigation entries are present but **disabled**, so the navigation is honest
-about what is finished rather than hiding it.
+**Archive**, **Search**, **Ingestion** and **Storage** are built. The other
+two navigation entries (**Deletion** and **Catalogue**) are present but
+**disabled**, so the navigation is honest about what is finished rather than
+hiding it.
 
 ---
 
 ## 2. What is *not* built yet
 
 Steps 20–37 of `PLAN.md` were all open when this was first written; Steps
-20, 21 and 22 are now done. In rough order of how much they matter for a
-usable application:
+20–25 are now done. In rough order of how much they matter for a usable
+application:
 
 | Step | Missing piece | Consequence if you launch without it |
 | --- | --- | --- |
-| 23 | Optical media on real hardware | The logic is built and tested, but `ddrescue` is not installed here and there is no optical drive, so the fallback was not exercised for real |
-| 24 | Extractor management | No screen to enable/disable extractors or re-extract |
-| 25 | Storage UI | **You cannot register a second disk from the GUI.** The engine exists but there is no screen for it |
 | 26 | Cloud via rclone | Cloud storage is entirely absent; `rclone` is not installed here either |
 | 27 | Bandwidth management | No global internet budget |
 | 28 | Deletion UI | **You cannot delete from the GUI.** The engine exists; the confirmation screen does not |
@@ -181,7 +180,7 @@ tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
 `tests/target-report/` (gitignored). The final report is copied back into
 `tests/TARGET_REPORT.md`.
 
-At the moment it has 24 substantive sections (plus a header and a result
+At the moment it has 25 substantive sections (plus a header and a result
 summary), all passing here. It is expected to be run again on Mint after each
 remaining step, and its sections are extended with every step.
 
@@ -217,7 +216,7 @@ GUI currently exposes only browsing.
 ### 3.6 Running the tests
 
 ```fish
-./venv/bin/pytest tests/ -q                          # 964 tests
+./venv/bin/pytest tests/ -q                          # 981 tests
 QT_QPA_PLATFORM=offscreen ./venv/bin/pytest tests/ -q # if Qt complains
 ```
 
@@ -228,8 +227,8 @@ needed. `pytest` is in the `dev` extra.
 
 ## 4. Recommended order of work from here
 
-1. **Step 25 and 28** — storage and deletion UIs. These make the safety rules
-   *reachable*, which is the whole point of the project.
+1. **Step 28** — the deletion UI. It makes the safety rules *reachable*,
+   which is the whole point of the project.
 2. **Step 34** — the job monitor. Without it, every long operation is opaque.
 3. **Step 31** — the portable catalogue, because the specification refuses to
    let it slip.
