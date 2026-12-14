@@ -63,6 +63,8 @@ from pam.ui.deletion.confirmation_dialog import (
     BatchConfirmationDialog,
     ConfirmationDialog,
 )
+from pam.ui.deletion.recovery_panel import RecoveryPanel
+from pam.replication.recovery_workflow import RecoveryWorkflow
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +94,7 @@ class DeletionPanel(QWidget):
         parent=None,
         workflow: DeletionWorkflow | None = None,
         reconnect: ReconnectWorkflow | None = None,
+        recovery_workflow: "RecoveryWorkflow | None" = None,
     ):
         super().__init__(parent)
         self.database = database or _default_database()
@@ -99,6 +102,12 @@ class DeletionPanel(QWidget):
         self.workflow = workflow or DeletionWorkflow(self.db_connection)
         self.reconnect = reconnect or ReconnectWorkflow(
             self.db_connection, deletion=self.workflow
+        )
+        #: The recovery workflow. It shares this panel's connection, so
+        #: a copy restored on the Recovery tab is immediately visible to
+        #: the candidate list beside it.
+        self.recovery_workflow = recovery_workflow or RecoveryWorkflow(
+            self.db_connection
         )
 
         #: The reconnect decision waiting to be put to the user, if a
@@ -187,6 +196,16 @@ class DeletionPanel(QWidget):
         self.tabs.addTab(self.candidates_view, "Candidates")
         self.tabs.addTab(self.results_table, "Results")
         self.tabs.addTab(self.tombstone_table, "Tombstones")
+
+        # Recovery lives here because it is the other half of the same
+        # story: this section removes originals that are safely copied
+        # elsewhere, and recovery puts back the copies that are not.
+        self.recovery_panel = RecoveryPanel(
+            database=self.database, workflow=self.recovery_workflow
+        )
+        self.recovery_panel.setObjectName("recovery-panel")
+        self.recovery_panel.recoveryCompleted.connect(self._on_recovery_completed)
+        self.tabs.addTab(self.recovery_panel, "Recovery")
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.intro)
@@ -393,6 +412,22 @@ class DeletionPanel(QWidget):
     def _eligible_ids(self) -> set[str]:
         """The media ids that are currently eligible."""
         return {c.media_id for c in self.workflow.candidates()}
+
+    # -- the recovery tab --------------------------------------------------
+
+    def _on_recovery_completed(self, count: int) -> None:
+        """A recovery restored some copies.
+
+        The candidate list depends on how many verified copies exist,
+        so it is looked at again: a restored copy may have made a source
+        eligible for deletion.
+        """
+        self.refresh()
+        if count:
+            self.status.setText(
+                f"{count} cop(y) restored and verified. The candidate list "
+                "has been refreshed."
+            )
 
     # -- the tombstones ----------------------------------------------------
 

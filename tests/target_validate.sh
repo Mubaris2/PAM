@@ -4012,6 +4012,216 @@ print("DELETION_UI RESULT: PASS")
 PY
 rc_deletion_ui=${PIPESTATUS[0]}
 
+section "RECOVERY_UI"
+# The Recovery panel on the real target: the broken copy appears, the
+# confirmation is required, cancelling changes nothing, confirming
+# restores and verifies the copy, and a damaged source never produces a
+# copy that is called healthy.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/recovery_ui.txt"
+import hashlib
+import os
+import sys
+
+from PySide6.QtWidgets import QApplication
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.integrity import IntegrityScanner
+from pam.media import MediaService
+from pam.replication import LocalReplicator, ReplicaRepository, ReplicaState
+from pam.replication.recovery_workflow import RecoveryWorkflow
+from pam.storage.local import StorageRegistry
+from pam.ui.deletion.recovery_panel import RecoveryConfirmationDialog, RecoveryPanel
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+problems = []
+app = QApplication.instance() or QApplication([])
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+registry = StorageRegistry(conn)
+replicas = ReplicaRepository(conn)
+workflow = RecoveryWorkflow(conn)
+
+
+def register(storage_id, mount, device):
+    conn.execute(
+        "INSERT INTO storage_spaces (storage_id, display_name, storage_type, "
+        "physical_device_id, mount_path, is_available, is_selected, is_verified) "
+        "VALUES (?,?,?,?,?,1,1,1)",
+        (storage_id, storage_id, "local", device, mount),
+    )
+    conn.commit()
+
+
+# Two spaces on two DIFFERENT physical devices.
+S1 = os.path.join(disk1, "rui_space1")
+S2 = os.path.join(disk2, "rui_space2")
+for d in (S1, S2):
+    os.makedirs(d, exist_ok=True)
+register("fs:rui-space-1", S1, "rui-disk-a")
+register("fs:rui-space-2", S2, "rui-disk-b")
+
+# A source file with unique content.
+src_dir = os.path.join(source, "recovery_ui")
+os.makedirs(src_dir, exist_ok=True)
+original = os.path.join(src_dir, "ui_to_recover.jpg")
+content = os.urandom(32 * 1024) + b"step29-recovery-ui"
+with open(original, "wb") as f:
+    f.write(content)
+media, _ = MediaService(conn).register_file(
+    original, hashlib.sha256(content).hexdigest()
+)
+
+print("== replicate to two independent disks ==")
+batch = LocalReplicator(conn, registry=registry).replicate(
+    media,
+    source_path=original,
+    spaces=[registry.get("fs:rui-space-1"), registry.get("fs:rui-space-2")],
+)
+if not batch.all_verified:
+    problems.append("the copies were not both verified")
+
+stored = {r.storage_id: r for r in replicas.list_for_media(media.media_id)}
+broken_path = stored["fs:rui-space-1"].replica_path
+healthy_path = stored["fs:rui-space-2"].replica_path
+
+# -- damage one copy and let the scanner find it ----------------------------
+print("\n== damage one copy ==")
+with open(broken_path, "wb") as f:
+    f.write(b"damaged contents")
+IntegrityScanner(conn, repository=replicas).scan(media_ids=[media.media_id])
+state = {r.storage_id: r for r in replicas.list_for_media(media.media_id)}["fs:rui-space-1"].state
+print("state after the scan:", state.value)
+if state is not ReplicaState.CORRUPTED:
+    problems.append("the damaged copy was not marked corrupted")
+
+# -- the panel shows it ------------------------------------------------------
+print("\n== the panel shows the broken copy ==")
+panel = RecoveryPanel(database=db)
+panel.refresh()
+
+
+def tick_only(panel, media_id):
+    """Tick just this section's own item.
+
+    This script shares one database with every other section, so the
+    list holds items from elsewhere too. Ticking only this section's
+    own item is what a user would do, and it keeps the other
+    sections' files alone.
+    """
+    return panel.select_only([media_id])
+
+
+mine = tick_only(panel, media.media_id)
+if len(mine) != 1:
+    problems.append("the Recovery panel did not show this section's item")
+else:
+    print("what is wrong:", mine[0].state_label)
+    print("verified copies left:", mine[0].verified_count)
+    if mine[0].verified_count != 1:
+        problems.append("the panel did not show that only one verified copy is left")
+
+# -- cancelling changes nothing ---------------------------------------------
+print("\n== cancelling the confirmation changes nothing ==")
+RecoveryConfirmationDialog.exec = lambda self: 0
+outcome = panel.recover_selected()
+if outcome is not None:
+    problems.append("a recovery happened after the confirmation was cancelled")
+with open(broken_path, "rb") as f:
+    still_damaged = f.read() == b"damaged contents"
+print("the copy is still damaged:", still_damaged)
+if not still_damaged:
+    problems.append("the broken copy was overwritten without confirmation")
+
+# -- confirming restores and verifies ---------------------------------------
+print("\n== confirming restores and verifies the copy ==")
+panel.refresh()
+tick_only(panel, media.media_id)
+RecoveryConfirmationDialog.exec = lambda self: 1
+outcome = panel.recover_selected()
+if outcome is None:
+    problems.append("the confirmed recovery did not run")
+else:
+    print(outcome.summary())
+    if outcome.restored_count != 1:
+        problems.append("the confirmed recovery restored %d copy(s)"
+                        % outcome.restored_count)
+
+state = {r.storage_id: r for r in replicas.list_for_media(media.media_id)}["fs:rui-space-1"].state
+print("state after the recovery:", state.value)
+if state is not ReplicaState.VERIFIED:
+    problems.append("the restored copy was not verified")
+
+with open(broken_path, "rb") as f:
+    restored_bytes = f.read()
+if restored_bytes != content:
+    problems.append("the restored copy does not hold the original bytes")
+
+# -- the result is reported --------------------------------------------------
+print("\n== the result is reported ==")
+if panel.results_table.rowCount() < 1:
+    problems.append("the result was not reported")
+else:
+    print("result:", panel.results_table.item(0, 1).text())
+    if panel.results_table.item(0, 1).text() != "restored and verified":
+        problems.append("the result did not report success explicitly")
+
+# -- the job was recorded ----------------------------------------------------
+print("\n== the recovery was recorded as a job ==")
+from pam.jobs.models import Priority
+
+job = workflow.job_for(media.media_id, "fs:rui-space-1")
+if job is None:
+    problems.append("the recovery was not recorded as a job")
+else:
+    print("job priority:", job.priority.value)
+    if job.priority is not Priority.CRITICAL:
+        problems.append("the recovery job was not critical priority")
+
+# -- a damaged source never produces a healthy copy -------------------------
+print("\n== a damaged source never produces a healthy copy ==")
+# Damage every copy *and* the original, so there is genuinely nothing
+# healthy left to restore from. The copy that was restored earlier now
+# holds the right bytes, so it has to be damaged too.
+for path in (broken_path, healthy_path, original):
+    with open(path, "wb") as f:
+        f.write(b"damaged as well")
+IntegrityScanner(conn, repository=replicas).scan(media_ids=[media.media_id])
+
+panel.refresh()
+mine = tick_only(panel, media.media_id)
+if mine:
+    RecoveryConfirmationDialog.exec = lambda self: 1
+    outcome = panel.recover_selected()
+    if outcome is not None and outcome.restored_count:
+        problems.append("a copy was restored from a damaged source")
+
+for r in replicas.list_for_media(media.media_id):
+    if r.state is ReplicaState.VERIFIED:
+        problems.append("a damaged copy was marked verified")
+print("no copy is verified:", all(
+    r.state is not ReplicaState.VERIFIED
+    for r in replicas.list_for_media(media.media_id)
+))
+
+db.close()
+
+if problems:
+    print("\nPROBLEMS:")
+    for problem in problems:
+        print(" -", problem)
+    print("RECOVERY_UI RESULT: FAIL")
+    sys.exit(1)
+print("RECOVERY_UI RESULT: PASS")
+PY
+rc_recovery_ui=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -4039,7 +4249,8 @@ echo "storage exit: $rc_storage"
 echo "cloud exit: $rc_cloud"
 echo "bandwidth exit: $rc_bandwidth"
 echo "deletion_ui exit: $rc_deletion_ui"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ] && [ "$rc_bandwidth" -eq 0 ] && [ "$rc_deletion_ui" -eq 0 ]; then
+echo "recovery_ui exit: $rc_recovery_ui"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ] && [ "$rc_bandwidth" -eq 0 ] && [ "$rc_deletion_ui" -eq 0 ] && [ "$rc_recovery_ui" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

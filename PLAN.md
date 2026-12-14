@@ -186,7 +186,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Deletion section lists candidates after replication, user confirms deletion batch, deletion executes only after confirmation, results show explicit success or failure, and tombstones are visible.
   - Tag: [builder]
 
-- [ ] Step 29: Recovery workflow UI
+- [x] Step 29: Recovery workflow UI
   - Files: `src/pam/ui/deletion/recovery_panel.py`, `src/pam/replication/recovery_workflow.py`
   - Do: Implement recovery interface for media with missing or corrupted replicas. Display affected media with current replica status and available verified sources. User selects media for recovery and confirms operation. Recovery creates jobs to re-copy from verified replica to restore two independent verified copies. Track recovery job progress and report results. Never silently treat corrupted content as healthy during recovery.
   - Done when: Recovery panel shows media with insufficient verified replicas, user selects items and confirms recovery, recovery jobs execute and report results, and restored replicas are verified before counting as healthy.

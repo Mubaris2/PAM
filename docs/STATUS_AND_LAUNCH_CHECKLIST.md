@@ -10,9 +10,9 @@ worth launching as a real tool.
 
 ## 1. What is built and working
 
-30 commits, 1101 automated tests, one step per commit. Each step below is
-implemented, has its own tests, and is committed. Steps 1–28 of `PLAN.md` are
-done; 9 remain.
+31 commits, 1138 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–29 of `PLAN.md` are
+done; 8 remain.
 
 | Step | Area | What it does | Where |
 | --- | --- | --- | --- |
@@ -44,6 +44,7 @@ done; 9 remain.
 | 26 | Cloud storage | Optional rclone integration: multiple providers, capacity where reported, per-provider bandwidth/concurrency limits, inventory, auto-upload; only a verified provider counts toward the two-copy rule | `src/pam/storage/cloud/`, `src/pam/ui/storage/cloud_view.py` |
 | 27 | Bandwidth management | Adaptive global internet cap with a manual override, per-provider shares and concurrency, idle-allocation borrowing, usage measured from real transfers | `src/pam/jobs/bandwidth.py`, `src/pam/settings/bandwidth.py`, `src/pam/ui/settings/bandwidth_panel.py` |
 | 28 | Deletion UI | Candidates with source path and verified-copy count, explicit per-item confirmation, per-file results, visible tombstones, one Yes/No for a reconnect batch | `src/pam/ui/deletion/` |
+| 29 | Recovery UI | Broken/missing copies with their healthy source, confirmed recovery, restored copies re-hashed before counting, critical-priority jobs | `src/pam/replication/recovery_workflow.py`, `src/pam/ui/deletion/recovery_panel.py` |
 
 ### The safety rules are the point
 
@@ -77,12 +78,11 @@ hiding it.
 ## 2. What is *not* built yet
 
 Steps 20–37 of `PLAN.md` were all open when this was first written; Steps
-20–28 are now done. In rough order of how much they matter for a usable
+20–29 are now done. In rough order of how much they matter for a usable
 application:
 
 | Step | Missing piece | Consequence if you launch without it |
 | --- | --- | --- |
-| 29 | Recovery UI | No screen to re-copy from a healthy source |
 | 30 | Catalogue generation | No catalogue export |
 | 31 | Portable catalogue | **No encrypted portable catalogue.** This is a confirmed v1 requirement |
 | 32 | Settings panel | No settings screen; quick-search fields are not configurable yet |
@@ -94,11 +94,13 @@ application:
 
 ### The three blockers for a real launch
 
-1. **No way to get media onto a second disk, or back from it, from the
-   UI.** The Deletion section (Step 28) and the Storage section (Step 25) are
-   both there now, but there is still no screen to re-copy from a healthy
-   source when a disk fails — that is Step 29. Today the only way to use PAM
-   is the Python API or the target-validation script.
+1. **No way to get media onto a second disk from the UI.** The Deletion
+   section (Step 28), the Storage section (Step 25) and the Recovery tab
+   (Step 29) are all there now, so a lost copy can be restored from a healthy
+   one and a source can be removed once it is safely copied elsewhere — but
+   there is still no screen that *starts* a replication from the UI. Today the
+   only way to get media onto a second disk is the Python API or the
+   target-validation script.
 2. **No portable catalogue (Step 31).** The specification calls this
    confirmed-for-v1 and says explicitly not to downgrade it to post-v1. The
    128px WebP thumbnails it needs already exist from Step 18.
@@ -181,7 +183,7 @@ tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
 `tests/target-report/` (gitignored). The final report is copied back into
 `tests/TARGET_REPORT.md`.
 
-At the moment it has 28 substantive sections (plus a header and a result
+At the moment it has 29 substantive sections (plus a header and a result
 summary), all passing here. It is expected to be run again on Mint after each
 remaining step, and its sections are extended with every step.
 
@@ -195,7 +197,7 @@ remaining step, and its sections are extended with every step.
 The window opens on the Archive section. The **Catalogue** entry is visible
 but disabled. Everything else in this document applies to the *engine*; the
 GUI currently exposes browsing, searching, ingestion review, deletion
-review and storage management.
+review, recovery and storage management.
 
 ### 3.5 Things to know about the code you may want to change
 
@@ -230,12 +232,12 @@ needed. `pytest` is in the `dev` extra.
 
 ## 4. Recommended order of work from here
 
-1. **Step 28** — the deletion UI. It makes the safety rules *reachable*,
-   which is the whole point of the project.
+1. **Step 30** — the catalogue generation workflow, which also brings the last
+   disabled navigation entry to life.
 2. **Step 34** — the job monitor. Without it, every long operation is opaque.
 3. **Step 31** — the portable catalogue, because the specification refuses to
    let it slip.
-4. Steps 27, 29, 30, 32, 33, 35 as they become relevant.
+4. Steps 32, 33, 35 as they become relevant.
 5. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
    These should be done *last*, when the feature set has stopped moving.
 
