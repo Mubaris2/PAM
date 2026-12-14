@@ -10,9 +10,9 @@ worth launching as a real tool.
 
 ## 1. What is built and working
 
-32 commits, 1175 automated tests, one step per commit. Each step below is
-implemented, has its own tests, and is committed. Steps 1–30 of `PLAN.md` are
-done; 7 remain.
+33 commits, 1222 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–31 of `PLAN.md` are
+done; 6 remain.
 
 | Step | Area | What it does | Where |
 | --- | --- | --- | --- |
@@ -46,6 +46,7 @@ done; 7 remain.
 | 28 | Deletion UI | Candidates with source path and verified-copy count, explicit per-item confirmation, per-file results, visible tombstones, one Yes/No for a reconnect batch | `src/pam/ui/deletion/` |
 | 29 | Recovery UI | Broken/missing copies with their healthy source, confirmed recovery, restored copies re-hashed before counting, critical-priority jobs | `src/pam/replication/recovery_workflow.py`, `src/pam/ui/deletion/recovery_panel.py` |
 | 30 | Catalogue generation | Filter the archive, generate a catalogue with the effective metadata and 128px WebP thumbnails, tracked as a Normal-priority job | `src/pam/catalogue/generator.py`, `src/pam/ui/catalogue/` |
+| 31 | Portable catalogue | **No encrypted portable catalogue.** This is a confirmed v1 requirement | `src/pam/catalogue/{encryption,portable,viewer}.py`, `src/pam/ui/catalogue/portable_panel.py` |
 
 ### The safety rules are the point
 
@@ -71,20 +72,19 @@ These are implemented and tested, and they are the parts that must not regress:
 
 **Archive**, **Search**, **Ingestion**, **Deletion**, **Catalogue** and
 **Storage** are all built, and every navigation entry is enabled. What is
-missing is not a section but a *feature inside* one: the portable
-catalogue (Step 31) has to be added to the Catalogue section.
+missing is not a section but a *feature inside* one: the settings screen
+(Step 32) has to be added.
 
 ---
 
 ## 2. What is *not* built yet
 
 Steps 20–37 of `PLAN.md` were all open when this was first written; Steps
-20–30 are now done. In rough order of how much they matter for a usable
+20–31 are now done. In rough order of how much they matter for a usable
 application:
 
 | Step | Missing piece | Consequence if you launch without it |
 | --- | --- | --- |
-| 31 | Portable catalogue | **No encrypted portable catalogue.** This is a confirmed v1 requirement |
 | 32 | Settings panel | No settings screen; quick-search fields are not configurable yet |
 | 33 | Navigation polish | Section routing, last-section persistence, visual indicator |
 | 34 | Job monitor | **No screen to see job progress or logs.** Jobs run but are invisible |
@@ -101,12 +101,12 @@ application:
    there is still no screen that *starts* a replication from the UI. Today the
    only way to get media onto a second disk is the Python API or the
    target-validation script.
-2. **No portable catalogue (Step 31).** The specification calls this
-   confirmed-for-v1 and says explicitly not to downgrade it to post-v1. The
-   128px WebP thumbnails it needs already exist from Step 18.
-3. **No job monitor (Step 34).** If anything goes wrong during a long
+2. **No job monitor (Step 34).** If anything goes wrong during a long
    replication, the user has no way to see what happened. The job log is on
    disk, but nothing surfaces it.
+3. **No settings screen (Step 32).** The quick-search fields are configurable
+   only by editing a JSON file, and the other preferences (bandwidth,
+   extractors) are scattered across separate panels rather than one place.
 
 ---
 
@@ -183,7 +183,7 @@ tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
 `tests/target-report/` (gitignored). The final report is copied back into
 `tests/TARGET_REPORT.md`.
 
-At the moment it has 30 substantive sections (plus a header and a result
+At the moment it has 31 substantive sections (plus a header and a result
 summary), all passing here. It is expected to be run again on Mint after each
 remaining step, and its sections are extended with every step.
 
@@ -197,7 +197,8 @@ remaining step, and its sections are extended with every step.
 The window opens on the Archive section. Every navigation entry is now
 enabled — **Catalogue** included. Everything else in this document applies to
 the *engine*; the GUI currently exposes browsing, searching, ingestion review,
-deletion review, recovery, catalogue generation and storage management.
+deletion review, recovery, catalogue generation, the portable catalogue and
+storage management.
 
 ### 3.5 Things to know about the code you may want to change
 
@@ -232,12 +233,11 @@ needed. `pytest` is in the `dev` extra.
 
 ## 4. Recommended order of work from here
 
-1. **Step 31** — the portable catalogue, because the specification refuses to
-   let it slip. The catalogue export it builds on (Step 30) is done.
-2. **Step 34** — the job monitor. Without it, every long operation is opaque.
-3. **Step 32** — the settings panel, so quick-search fields and the rest are
+1. **Step 32** — the settings panel, so quick-search fields and the rest are
    configurable from one place.
-4. Steps 33, 35 as they become relevant.
+2. **Step 34** — the job monitor. Without it, every long operation is opaque.
+3. **Step 33** — the navigation polish (last-section persistence, routing).
+4. Step 35 as it becomes relevant.
 5. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
    These should be done *last*, when the feature set has stopped moving.
 

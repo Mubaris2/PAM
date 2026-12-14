@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -65,6 +66,7 @@ class CataloguePanel(QWidget):
         parent=None,
         generator: CatalogueGenerator | None = None,
         filter_view: CatalogueFilterView | None = None,
+        portable_panel=None,
     ):
         super().__init__(parent)
         self.database = database or _default_database()
@@ -73,16 +75,25 @@ class CataloguePanel(QWidget):
 
         self._report: CatalogueReport | None = None
 
-        self._build(filter_view)
+        self._build(filter_view, portable_panel)
 
     # -- building ----------------------------------------------------------
 
-    def _build(self, filter_view: CatalogueFilterView | None) -> None:
+    def _build(self, filter_view: CatalogueFilterView | None, portable_panel) -> None:
+        from pam.ui.catalogue.portable_panel import PortableCataloguePanel
+
         self.filter_view = filter_view or CatalogueFilterView(
             database=self.database
         )
         self.filter_view.setObjectName("catalogue-filter-view")
         self.filter_view.filterChanged.connect(self._on_filter_changed)
+
+        #: The portable catalogue panel, which lives on its own tab
+        #: beside the plain catalogue. It shares this panel's filter,
+        #: so the package holds exactly the items the user selected.
+        self.portable_panel = portable_panel or PortableCataloguePanel()
+        self.portable_panel.setObjectName("portable-panel")
+        self.portable_panel.database = self.database
 
         self.output_edit = QLineEdit()
         self.output_edit.setObjectName("catalogue-output-path")
@@ -128,13 +139,23 @@ class CataloguePanel(QWidget):
         buttons.addWidget(self.generate_button)
         buttons.addStretch(1)
 
+        catalogue_page = QWidget()
+        catalogue_page.setObjectName("catalogue-page")
+        catalogue_layout = QVBoxLayout(catalogue_page)
+        catalogue_layout.addWidget(self.filter_view)
+        catalogue_layout.addLayout(output_row)
+        catalogue_layout.addLayout(buttons)
+        catalogue_layout.addWidget(self.summary)
+        catalogue_layout.addWidget(self.job_label)
+        catalogue_layout.addWidget(self.results_table, 1)
+
+        self.tabs = QTabWidget()
+        self.tabs.setObjectName("catalogue-tabs")
+        self.tabs.addTab(catalogue_page, "Catalogue")
+        self.tabs.addTab(self.portable_panel, "Portable")
+
         layout = QVBoxLayout(self)
-        layout.addWidget(self.filter_view)
-        layout.addLayout(output_row)
-        layout.addLayout(buttons)
-        layout.addWidget(self.summary)
-        layout.addWidget(self.job_label)
-        layout.addWidget(self.results_table, 1)
+        layout.addWidget(self.tabs, 1)
         self.setObjectName("catalogue-panel")
 
     # -- entering the section ---------------------------------------------
@@ -153,6 +174,9 @@ class CataloguePanel(QWidget):
         """The filter changed: say how many items are selected."""
         count = len(self.filter_view.media_ids())
         noun = "item" if count == 1 else "items"
+        # The portable tab uses the same selection, so a package holds
+        # exactly the items the user has chosen here.
+        self.portable_panel.set_media_ids(self.filter_view.media_ids())
         self.summary.setText(
             f"{count} {noun} selected. A catalogue holds their metadata "
             "and 128px WebP thumbnails — never the original media."

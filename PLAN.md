@@ -198,7 +198,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Catalogue section allows filtering media, generate button creates catalogue with metadata and 128px WebP thumbnails for filtered items, and generation progress is tracked as job.
   - Tag: [builder]
 
-- [ ] Step 31: Portable catalogue with password-based AES-256 encryption
+- [x] Step 31: Portable catalogue with password-based AES-256 encryption
   - Files: `src/pam/catalogue/portable.py`, `src/pam/catalogue/encryption.py`, `src/pam/catalogue/viewer.py`, `src/pam/ui/catalogue/portable_panel.py`
   - Do: Implement portable catalogue package as encrypted archive. Use password-based AES-256 encryption with PBKDF2 key derivation. Package contains 128px WebP thumbnails and media metadata. Single password unlock per session by default. Implement portable catalogue viewer that unlocks with password and displays contained media with thumbnails and metadata independently of main PAM installation. Never include original full-resolution media in portable catalogue.
   - Done when: Can generate encrypted portable catalogue package with password, package contains thumbnails and metadata, viewer unlocks package with password once per session, and viewer displays catalogue content independently.

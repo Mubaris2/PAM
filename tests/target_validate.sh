@@ -4364,6 +4364,170 @@ print("CATALOGUE RESULT: PASS")
 PY
 rc_catalogue=${PIPESTATUS[0]}
 
+section "PORTABLE_CATALOGUE"
+# The portable catalogue on the real target: a package is made with a
+# password, it is encrypted, the wrong password does not open it, the
+# right one does, the contents are metadata and 128px WebP thumbnails
+# and never the original media, and the viewer reads it without the
+# archive behind it.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/portable_catalogue.txt"
+import hashlib
+import io
+import os
+import sys
+import zipfile
+
+from PySide6.QtWidgets import QApplication
+
+from pam.catalogue.encryption import DecryptionError, decrypt
+from pam.catalogue.portable import (
+    HEADER_MEMBER,
+    PAYLOAD_MEMBER,
+    PortableCatalogueReader,
+    PortableCatalogueSession,
+    PortableCatalogueWriter,
+    PortableError,
+)
+from pam.catalogue.viewer import PortableViewer
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.media import MediaService
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+problems = []
+app = QApplication.instance() or QApplication([])
+
+PASSWORD = "a-good-long-password-for-the-target"
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+
+# -- a source image with unique content -------------------------------------
+print("== make a source image ==")
+from PIL import Image
+
+src_dir = os.path.join(source, "portable")
+os.makedirs(src_dir, exist_ok=True)
+original = os.path.join(src_dir, "step31_portable.jpg")
+Image.new("RGB", (800, 600), "purple").save(original, format="JPEG")
+with open(original, "rb") as f:
+    content = f.read()
+
+media, _ = MediaService(conn).register_file(
+    original, hashlib.sha256(content).hexdigest()
+)
+print("media:", media.media_id)
+
+# -- make the package --------------------------------------------------------
+print("\n== make the package ==")
+out_dir = os.path.join(disk1, "step31_portable")
+os.makedirs(out_dir, exist_ok=True)
+package_path = os.path.join(out_dir, "family.pamcat")
+
+writer = PortableCatalogueWriter(conn)
+written = writer.build([media.media_id], PASSWORD, package_path)
+print("package:", written)
+if not os.path.exists(written):
+    problems.append("no package was written")
+
+# -- the payload really is encrypted -----------------------------------------
+print("\n== the payload is encrypted ==")
+with zipfile.ZipFile(written) as archive:
+    names = archive.namelist()
+    print("members:", names)
+    if HEADER_MEMBER not in names or PAYLOAD_MEMBER not in names:
+        problems.append("the package does not hold the expected members")
+    payload = archive.read(PAYLOAD_MEMBER)
+    print("payload starts with:", payload[:2])
+
+if payload.startswith(b"PK"):
+    problems.append("the payload is not encrypted")
+if content in payload:
+    problems.append("the original media bytes are in the payload")
+
+# -- the wrong password does not open it --------------------------------------
+print("\n== the wrong password does not open it ==")
+reader = PortableCatalogueReader()
+try:
+    reader.open(written, "not the password")
+    problems.append("the package opened with the wrong password")
+except PortableError as exc:
+    print("rejected:", exc)
+
+# -- the right password opens it ---------------------------------------------
+print("\n== the right password opens it ==")
+catalogue = reader.open(written, PASSWORD)
+print("items:", catalogue.count)
+if catalogue.count != 1:
+    problems.append("the package did not hold this section's item")
+
+entry = catalogue.items[0]
+print("filename:", entry["filename"])
+if entry["media_id"] != media.media_id:
+    problems.append("the package held the wrong item")
+
+# -- the thumbnail is there and is 128px WebP ---------------------------------
+print("\n== the thumbnail is 128px WebP ==")
+data = catalogue.thumbnail_for(media.media_id)
+if not data:
+    problems.append("the package held no thumbnail")
+else:
+    with Image.open(io.BytesIO(data)) as image:
+        print("format:", image.format, "size:", image.size)
+        if image.format != "WEBP":
+            problems.append("the thumbnail is not a WebP")
+        if max(image.size) > 128:
+            problems.append("the thumbnail is larger than 128px")
+
+# -- the original media is never included -------------------------------------
+print("\n== the original media is never included ==")
+with zipfile.ZipFile(written) as archive:
+    for name in archive.namelist():
+        if name.lower().endswith((".jpg", ".jpeg", ".png", ".mp4", ".mov")):
+            problems.append("the package contains an original media file: %s" % name)
+print("no original media in the package")
+
+# -- one unlock per session ---------------------------------------------------
+print("\n== one unlock per session ==")
+session = PortableCatalogueSession()
+session.unlock(written, PASSWORD)
+if not session.is_unlocked(written):
+    problems.append("the session did not keep the package unlocked")
+# The second unlock needs no password at all.
+again = session.unlock(written, "")
+if again.count != 1:
+    problems.append("the second unlock did not work")
+print("unlocked packages:", len(session.unlocked_packages()))
+
+# -- the viewer reads it on its own -------------------------------------------
+print("\n== the viewer reads it independently ==")
+viewer = PortableViewer()
+viewer.open(written, PASSWORD)
+print("summary:", viewer.summary())
+if viewer.count() != 1:
+    problems.append("the viewer did not show the item")
+if not viewer.entries()[0].has_thumbnail:
+    problems.append("the viewer showed no thumbnail")
+if not isinstance(viewer.entries()[0].metadata, dict):
+    problems.append("the viewer showed no metadata")
+
+db.close()
+
+if problems:
+    print("\nPROBLEMS:")
+    for problem in problems:
+        print(" -", problem)
+    print("PORTABLE_CATALOGUE RESULT: FAIL")
+    sys.exit(1)
+print("PORTABLE_CATALOGUE RESULT: PASS")
+PY
+rc_portable_catalogue=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -4393,7 +4557,8 @@ echo "bandwidth exit: $rc_bandwidth"
 echo "deletion_ui exit: $rc_deletion_ui"
 echo "recovery_ui exit: $rc_recovery_ui"
 echo "catalogue exit: $rc_catalogue"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ] && [ "$rc_bandwidth" -eq 0 ] && [ "$rc_deletion_ui" -eq 0 ] && [ "$rc_recovery_ui" -eq 0 ] && [ "$rc_catalogue" -eq 0 ]; then
+echo "portable_catalogue exit: $rc_portable_catalogue"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ] && [ "$rc_bandwidth" -eq 0 ] && [ "$rc_deletion_ui" -eq 0 ] && [ "$rc_recovery_ui" -eq 0 ] && [ "$rc_catalogue" -eq 0 ] && [ "$rc_portable_catalogue" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"
