@@ -156,7 +156,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Can detect optical media, attempt direct extraction, fall back to ddrescue imaging on failure, extract files from created image, and report recovery success and failures.
   - Tag: [builder]
 
-- [ ] Step 24: Metadata extractor management UI
+- [x] Step 24: Metadata extractor management UI
   - Files: `src/pam/ui/ingestion/extractors_panel.py`, `src/pam/metadata/installation.py`
   - Do: Implement extractor management interface showing available extractors with enabled state and availability status. User can enable or disable extractors. When extractor is unavailable, show installation hint with package name. Provide re-extract button that re-runs metadata extraction for selected media using currently enabled extractors. Never automatically install system packages.
   - Done when: Extractor panel shows ExifTool and FFprobe with enabled and availability status, user can toggle enabled state, unavailable extractors show installation hint, and re-extract runs for selected items.

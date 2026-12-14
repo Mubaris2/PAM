@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 from pam.db.schema import Database
 from pam.ingestion.models import InclusionState, IngestionItem
 from pam.ingestion.workflow import IngestionWorkflow
+from pam.ui.ingestion.extractors_panel import ExtractorPanel
 from pam.ui.ingestion.optical_panel import OpticalPanel
 from pam.ui.ingestion.review_grid import ReviewGrid
 from pam.ui.ingestion.source_selector import SourceSelector
@@ -152,10 +153,14 @@ class IngestionPanel(QWidget):
         self.optical_panel.setObjectName("optical-panel")
         self.optical_panel.extractionFinished.connect(self._on_optical_finished)
 
+        self.extractors_panel = ExtractorPanel(database=self.database)
+        self.extractors_panel.setObjectName("extractors-panel")
+
         self.tabs = QTabWidget()
         self.tabs.setObjectName("ingestion-tabs")
         self.tabs.addTab(splitter, "Folder or device")
         self.tabs.addTab(self.optical_panel, "Optical disc")
+        self.tabs.addTab(self.extractors_panel, "Extractors")
 
         layout = QVBoxLayout(self)
         layout.addLayout(toolbar)

@@ -10,9 +10,9 @@ worth launching as a real tool.
 
 ## 1. What is built and working
 
-25 commits, 947 automated tests, one step per commit. Each step below is
-implemented, has its own tests, and is committed. Steps 1–23 of `PLAN.md` are
-done; 14 remain.
+26 commits, 964 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–24 of `PLAN.md` are
+done; 13 remain.
 
 | Step | Area | What it does | Where |
 | --- | --- | --- | --- |
@@ -39,6 +39,7 @@ done; 14 remain.
 | 21 | Advanced search | Image-focused query builder: tag Boolean logic, ranges over date/size/resolution/duration, saved queries | `src/pam/search/advanced.py`, `src/pam/ui/search/` |
 | 22 | Ingestion UI | Source selection, per-item Accept/Skip/Pending, bulk decisions, filter by state, commit accepted items | `src/pam/ui/ingestion/` |
 | 23 | Optical media | Direct read first, `ddrescue` imaging fallback, per-origin file lists, unreadable portions reported | `src/pam/ingestion/optical.py`, `imaging.py`, `src/pam/ui/ingestion/optical_panel.py` |
+| 24 | Extractor management | Enable/disable extractors, availability and install hints, re-extract selected media; PAM never installs packages | `src/pam/metadata/installation.py`, `src/pam/ui/ingestion/extractors_panel.py` |
 
 ### The safety rules are the point
 
@@ -180,7 +181,7 @@ tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
 `tests/target-report/` (gitignored). The final report is copied back into
 `tests/TARGET_REPORT.md`.
 
-At the moment it has 23 substantive sections (plus a header and a result
+At the moment it has 24 substantive sections (plus a header and a result
 summary), all passing here. It is expected to be run again on Mint after each
 remaining step, and its sections are extended with every step.
 
@@ -216,7 +217,7 @@ GUI currently exposes only browsing.
 ### 3.6 Running the tests
 
 ```fish
-./venv/bin/pytest tests/ -q                          # 947 tests
+./venv/bin/pytest tests/ -q                          # 964 tests
 QT_QPA_PLATFORM=offscreen ./venv/bin/pytest tests/ -q # if Qt complains
 ```
 
@@ -232,7 +233,7 @@ needed. `pytest` is in the `dev` extra.
 2. **Step 34** — the job monitor. Without it, every long operation is opaque.
 3. **Step 31** — the portable catalogue, because the specification refuses to
    let it slip.
-4. Steps 24, 26, 27, 29, 30, 32, 33, 35 as they become relevant.
+4. Steps 26, 27, 29, 30, 32, 33, 35 as they become relevant.
 5. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
    These should be done *last*, when the feature set has stopped moving.
 

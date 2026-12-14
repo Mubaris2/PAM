@@ -3248,7 +3248,7 @@ config = AppConfig.load()
 db = Database(config.database_path)
 db.migrate()
 panel2 = IngestionPanel(database=db)
-if panel2.tabs.count() != 2:
+if panel2.tabs.count() < 2:
     problems.append("the Ingestion section does not have an optical tab")
 if panel2.tabs.tabText(1) != "Optical disc":
     problems.append("the optical tab is not named as expected")
@@ -3269,6 +3269,117 @@ if problems:
 print("OPTICAL RESULT: PASS")
 PY
 rc_optical=${PIPESTATUS[0]}
+
+section "EXTRACTORS"
+# The extractor management panel: which extractors exist, whether they
+# are switched on, whether they are installed, and what to do about a
+# missing one. PAM shows the install command; it never runs it.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - <<'PY' 2>&1 | tee "$REPORT_DIR/extractors.txt"
+import os
+import shutil
+import sys
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+from pam.metadata.installation import (
+    ExtractorSettings,
+    ExtractorSettingsStore,
+    ReExtractor,
+    ToolInspector,
+    detect_distribution,
+)
+from pam.metadata.registry import ExtractorRegistry
+from pam.ui.ingestion.extractors_panel import ExtractorPanel
+
+problems = []
+notes = []
+app = QApplication.instance() or QApplication([])
+
+# -- the distribution is detected and the package name follows from it -----
+distribution = detect_distribution()
+print("distribution:", distribution)
+if distribution == "unknown":
+    notes.append("the distribution was not recognised, so no command is shown")
+
+# -- the panel lists the extractors ---------------------------------------
+from pam.db.schema import Database
+from pam.config import AppConfig
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+
+registry = ExtractorRegistry()
+panel = ExtractorPanel(
+    database=db,
+    registry=registry,
+    settings_store=ExtractorSettingsStore(),
+    inspector=ToolInspector(),
+)
+names = registry.names
+print("extractors:", names)
+if "exiftool" not in names or "ffprobe" not in names:
+    problems.append("the panel does not show both ExifTool and FFprobe")
+
+for name in names:
+    row = panel._rows.get(name)
+    if row is None:
+        problems.append(f"the panel does not show {name}")
+        continue
+    status = row.availability.text()
+    print(f"{name}: enabled={row.enabled_box.isChecked()} status={status}")
+    if status not in {"installed", "not installed"}:
+        problems.append(f"{name} has no availability status")
+
+# -- an unavailable extractor shows a hint, and PAM installs nothing ------
+if shutil.which("exiftool") is None:
+    hint = panel._rows["exiftool"].hint.text()
+    print("exiftool hint:", hint.replace("\n", " "))
+    if not hint:
+        problems.append("the missing ExifTool shows no installation hint")
+    if "exiftool" not in hint.lower():
+        problems.append("the installation hint does not name the tool")
+else:
+    notes.append("exiftool is installed here, so no install hint is shown")
+
+# -- the enabled state is remembered --------------------------------------
+row = panel._rows["ffprobe"]
+row.enabled_box.setChecked(not row.enabled_box.isChecked())
+remembered = ExtractorSettingsStore().is_enabled("ffprobe")
+expected = row.enabled_box.isChecked()
+if remembered != expected:
+    problems.append("the enabled state was not remembered")
+row.enabled_box.setChecked(expected)  # put it back
+
+# -- the panel is in the Ingestion section --------------------------------
+from pam.ui.ingestion.panel import IngestionPanel
+
+panel2 = IngestionPanel(database=db)
+if panel2.tabs.count() < 3:
+    problems.append("the Ingestion section does not have an Extractors tab")
+elif panel2.tabs.tabText(2) != "Extractors":
+    problems.append("the extractors tab is not named as expected")
+
+panel2.deleteLater()
+panel.deleteLater()
+db.close()
+
+if notes:
+    print("\nNOTES:")
+    for note in notes:
+        print(" -", note)
+if problems:
+    print("\nPROBLEMS:")
+    for problem in problems:
+        print(" -", problem)
+    print("EXTRACTORS RESULT: FAIL")
+    sys.exit(1)
+print("EXTRACTORS RESULT: PASS")
+PY
+rc_extractors=${PIPESTATUS[0]}
 
 section "RESULT"
 echo "e2e exit: $rc"
@@ -3292,7 +3403,8 @@ echo "quick_search exit: $rc_quick_search"
 echo "search exit: $rc_search"
 echo "ingestion_ui exit: $rc_ingestion_ui"
 echo "optical exit: $rc_optical"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ]; then
+echo "extractors exit: $rc_extractors"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

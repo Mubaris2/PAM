@@ -734,5 +734,5 @@ class TestOpticalPanel:
 
         panel = IngestionPanel(database=db)
 
-        assert panel.tabs.count() == 2
+        assert panel.tabs.count() >= 2
         assert panel.tabs.tabText(1) == "Optical disc"

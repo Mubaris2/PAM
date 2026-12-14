@@ -304,6 +304,8 @@ You learn how to build management interfaces for modular components and how to h
 
 **Check question:** Why should PAM never automatically install system packages like ExifTool?
 
+**What was built:** `src/pam/metadata/installation.py` holds the package names per distribution (Debian/Mint, Arch, Fedora), an inspector that reports whether each external tool is installed and builds the install-hint text, a small JSON-backed store for the enabled/disabled state in the config directory, and `ReExtractor`, which re-runs the enabled extractors over media already in the archive (only the base layer is touched, so user corrections survive). `src/pam/ui/ingestion/extractors_panel.py` lists ExifTool and FFprobe with their enabled state and availability, shows the install hint when a tool is missing, and offers a "Re-extract selected" action. The panel is the third tab of the Ingestion section. PAM never installs anything itself — it only shows the command. Nothing differed from the plan.
+
 ## Step 25: Storage management UI
 You learn discovery-on-demand patterns that avoid continuous background scanning and how to present device-partition hierarchies clearly.
 
