@@ -445,6 +445,7 @@ class TestMainWindow:
     def test_the_window_opens(self, app, tmp_path, monkeypatch) -> None:
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
         monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
         window = MainWindow()
         assert window.nav.count() == 6
         window.deleteLater()
@@ -452,6 +453,7 @@ class TestMainWindow:
     def test_the_archive_section_is_shown_first(self, app, tmp_path, monkeypatch) -> None:
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
         monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
         window = MainWindow()
         assert window.nav.currentRow() == 0
         window.deleteLater()
@@ -461,6 +463,7 @@ class TestMainWindow:
 
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
         monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
         window = MainWindow()
 
         # Every section has a real implementation now, so every entry

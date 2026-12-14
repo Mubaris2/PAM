@@ -447,7 +447,7 @@ def test_an_item_that_was_already_eligible_is_not_offered_again(
     assert not panel.reconnect_button.isEnabled()
 
 
-def test_the_storage_section_tells_the_deletion_section_about_a_reconnect(db):
+def test_the_storage_section_tells_the_deletion_section_about_a_reconnect(db, xdg):
     window = MainWindow()
     window.select_section("Storage")
     storage = window.storage_panel
@@ -474,13 +474,13 @@ def test_the_deletion_section_is_in_the_navigation():
     assert "Deletion" in READY_SECTIONS
 
 
-def test_the_deletion_section_is_enabled_in_the_window():
+def test_the_deletion_section_is_enabled_in_the_window(xdg):
     window = MainWindow()
     row = SECTIONS.index("Deletion")
     assert window.nav.item(row).flags() & Qt.ItemIsEnabled
 
 
-def test_the_deletion_section_has_a_real_panel():
+def test_the_deletion_section_has_a_real_panel(xdg):
     window = MainWindow()
     row = SECTIONS.index("Deletion")
     assert window.pages.widget(row).objectName() == "deletion-panel"

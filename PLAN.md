@@ -210,7 +210,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Settings panel shows all configured options with correct defaults, changes persist immediately to config file, and settings are loaded on application start.
   - Tag: [builder]
 
-- [ ] Step 33: Main window navigation and section routing
+- [x] Step 33: Main window navigation and section routing
   - Files: `src/pam/ui/main_window_navigation.py`, `src/pam/ui/routing.py`
   - Do: Implement main application window with six navigation sections in specified order: Archive, Search, Ingestion, Deletion, Catalogue, Storage. Navigation shows current section with visual indicator. Each section loads its UI on selection. Navigation persists last active section across restarts. Application starts on Archive section by default on first launch.
   - Done when: Main window shows six navigation items in correct order, clicking navigation loads corresponding section UI, current section is visually indicated, and last section is restored on restart.

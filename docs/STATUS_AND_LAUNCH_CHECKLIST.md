@@ -10,9 +10,9 @@ worth launching as a real tool.
 
 ## 1. What is built and working
 
-34 commits, 1258 automated tests, one step per commit. Each step below is
-implemented, has its own tests, and is committed. Steps 1–32 of `PLAN.md` are
-done; 5 remain.
+35 commits, 1290 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–33 of `PLAN.md` are
+done; 4 remain.
 
 | Step | Area | What it does | Where |
 | --- | --- | --- | --- |
@@ -48,6 +48,7 @@ done; 5 remain.
 | 30 | Catalogue generation | Filter the archive, generate a catalogue with the effective metadata and 128px WebP thumbnails, tracked as a Normal-priority job | `src/pam/catalogue/generator.py`, `src/pam/ui/catalogue/` |
 | 31 | Portable catalogue | **No encrypted portable catalogue.** This is a confirmed v1 requirement | `src/pam/catalogue/{encryption,portable,viewer}.py`, `src/pam/ui/catalogue/portable_panel.py` |
 | 32 | Settings panel | Centralised settings with the agreed defaults, persisted immediately, reachable from every section | `src/pam/settings/{models,persistence}.py`, `src/pam/ui/settings/` |
+| 33 | Navigation and routing | Six sections in the specification's order, current section marked, each section's UI loaded and kept, last section remembered across restarts | `src/pam/ui/main_window_navigation.py`, `src/pam/ui/routing.py` |
 
 ### The safety rules are the point
 
@@ -82,12 +83,11 @@ monitor (Step 34), so long work is visible while it runs.
 ## 2. What is *not* built yet
 
 Steps 20–37 of `PLAN.md` were all open when this was first written; Steps
-20–32 are now done. In rough order of how much they matter for a usable
+20–33 are now done. In rough order of how much they matter for a usable
 application:
 
 | Step | Missing piece | Consequence if you launch without it |
 | --- | --- | --- |
-| 33 | Navigation polish | Section routing, last-section persistence, visual indicator |
 | 34 | Job monitor | **No screen to see job progress or logs.** Jobs run but are invisible |
 | 35 | Desktop notifications | No notifications |
 | 36 | Packaging | No install script, no Mint test environment, no CI |
@@ -183,7 +183,7 @@ tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
 `tests/target-report/` (gitignored). The final report is copied back into
 `tests/TARGET_REPORT.md`.
 
-At the moment it has 32 substantive sections (plus a header and a result
+At the moment it has 33 substantive sections (plus a header and a result
 summary), all passing here. It is expected to be run again on Mint after each
 remaining step, and its sections are extended with every step.
 
@@ -194,12 +194,14 @@ remaining step, and its sections are extended with every step.
 ./venv/bin/pam-gui                # open the window
 ```
 
-The window opens on the Archive section. Every navigation entry is now
-enabled — **Catalogue** included — and the **Settings…** button in the
-toolbar opens the centralised settings screen from any section. Everything
-else in this document applies to the *engine*; the GUI currently exposes
-browsing, searching, ingestion review, deletion review, recovery, catalogue
-generation, the portable catalogue and storage management.
+The window opens on the Archive section — or on whichever section you were
+last in, which is remembered in `~/.config/pam/navigation.json`. Every
+navigation entry is now enabled — **Catalogue** included — and the
+**Settings…** button in the toolbar opens the centralised settings screen
+from any section. Everything else in this document applies to the *engine*;
+the GUI currently exposes browsing, searching, ingestion review, deletion
+review, recovery, catalogue generation, the portable catalogue and storage
+management.
 
 ### 3.5 Things to know about the code you may want to change
 
@@ -219,12 +221,19 @@ generation, the portable catalogue and storage management.
 - **Settings live in `~/.config/pam/settings.json`**, written by
   `pam.settings.SettingsStore` on every change. The runtime configuration
   (`app_name`, `log_level`, `worker_thread_limit`) is a separate file,
-  `~/.config/pam/runtime.json`, written by `AppConfig.save()`.
+  `~/.config/pam/runtime.json`, written by `AppConfig.save()`. The last
+  active section lives in `~/.config/pam/navigation.json`, written by
+  `pam.ui.routing.NavigationState`.
+- **The section pages live straight in the `QStackedWidget`.** Do not take a
+  page back out of the stack, and do not nest a page that already has its
+  own layout inside a container's layout: either leaves Qt with a layout
+  item it can destroy twice, which shows up as a segfault during shutdown
+  rather than as an exception.
 
 ### 3.6 Running the tests
 
 ```fish
-./venv/bin/pytest tests/ -q                          # 1258 tests
+./venv/bin/pytest tests/ -q                          # 1290 tests
 QT_QPA_PLATFORM=offscreen ./venv/bin/pytest tests/ -q # if Qt complains
 ```
 
@@ -236,9 +245,8 @@ needed. `pytest` is in the `dev` extra.
 ## 4. Recommended order of work from here
 
 1. **Step 34** — the job monitor. Without it, every long operation is opaque.
-2. **Step 33** — the navigation polish (last-section persistence, routing).
-3. Step 35 as it becomes relevant.
-4. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
+2. Step 35 as it becomes relevant.
+3. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
    These should be done *last*, when the feature set has stopped moving.
 
 ---

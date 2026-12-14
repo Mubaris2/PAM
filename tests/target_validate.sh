@@ -4642,6 +4642,122 @@ print("SETTINGS RESULT: PASS")
 PY
 rc_settings=${PIPESTATUS[0]}
 
+section "NAVIGATION"
+# The main window's navigation on the real target: the six sections are
+# in the agreed order, clicking one shows it, the current section is
+# visibly marked, and the last section is remembered across a restart.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - <<'PY' 2>&1 | tee "$REPORT_DIR/navigation.txt"
+import json
+import os
+import sys
+
+from PySide6.QtWidgets import QApplication
+
+from pam.ui.main_window import READY_SECTIONS, SECTIONS, MainWindow
+from pam.ui.routing import NavigationState
+
+problems = []
+app = QApplication.instance() or QApplication([])
+
+config_dir = os.path.join(os.environ["XDG_CONFIG_HOME"], "pam")
+os.makedirs(config_dir, exist_ok=True)
+state = NavigationState(config_dir)
+
+# The first-launch check needs a first launch: an earlier section may
+# have left a stored section behind in the shared config directory.
+state_path = state.path()
+if state_path.exists():
+    state_path.unlink()
+
+# -- the six sections, in the agreed order --------------------------------
+print("== the sections ==")
+window = MainWindow(navigation_state=state)
+labels = [window.nav.item(i).text() for i in range(window.nav.count())]
+print("nav:", labels)
+if labels != list(SECTIONS):
+    problems.append(f"the navigation is not in the agreed order: {labels}")
+if len(SECTIONS) != 6:
+    problems.append(f"there are {len(SECTIONS)} sections, not six")
+
+# -- the first launch starts on Archive -----------------------------------
+print("\n== the first launch ==")
+print("current section:", window.current_section())
+if window.current_section() != "Archive":
+    problems.append("the first launch did not start on Archive")
+
+# -- clicking a section shows it ------------------------------------------
+print("\n== choosing a section ==")
+for name in SECTIONS:
+    window.nav.setCurrentRow(SECTIONS.index(name))
+    shown = window.current_section()
+    index = window.pages.currentIndex()
+    print(f"{name}: section={shown} index={index}")
+    if shown != name:
+        problems.append(f"choosing {name} showed {shown}")
+    if index != SECTIONS.index(name):
+        problems.append(f"{name} is at stack row {index}")
+
+# -- the current section is visibly marked ---------------------------------
+print("\n== the current-section marker ==")
+window.select_section("Catalogue")
+marked = [
+    window.nav.item(i).foreground().color()
+    for i in range(window.nav.count())
+]
+accent = marked[SECTIONS.index("Catalogue")]
+print("the marked entries:", sum(1 for c in marked if c == accent))
+if sum(1 for c in marked if c == accent) != 1:
+    problems.append("the current section is not marked, or more than one is")
+
+# -- the last section is remembered across a restart -----------------------
+print("\n== remembering the last section ==")
+window.select_section("Storage")
+stored = state.load()
+print("stored:", stored)
+if stored != "Storage":
+    problems.append(f"the last section was stored as {stored!r}, not 'Storage'")
+
+path = state.path()
+print("state file:", path)
+if not path.exists():
+    problems.append("there is no navigation state file")
+else:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    print("state:", data)
+    if data.get("last_section") != "Storage":
+        problems.append("the state file does not hold the last section")
+
+window.deleteLater()
+
+restored = MainWindow(navigation_state=state)
+print("restored section:", restored.current_section())
+if restored.current_section() != "Storage":
+    problems.append(
+        f"the restart opened on {restored.current_section()!r}, not 'Storage'"
+    )
+restored.deleteLater()
+
+# -- an unknown stored section falls back to Archive ----------------------
+print("\n== an unknown stored section ==")
+state.save("Nowhere")
+fallback = MainWindow(navigation_state=state)
+print("section:", fallback.current_section())
+if fallback.current_section() != "Archive":
+    problems.append("an unknown stored section did not fall back to Archive")
+fallback.deleteLater()
+
+if problems:
+    print("\nPROBLEMS:")
+    for problem in problems:
+        print(" -", problem)
+    print("NAVIGATION RESULT: FAIL")
+    sys.exit(1)
+print("NAVIGATION RESULT: PASS")
+PY
+rc_navigation=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -4673,8 +4789,9 @@ echo "recovery_ui exit: $rc_recovery_ui"
 echo "catalogue exit: $rc_catalogue"
 echo "portable_catalogue exit: $rc_portable_catalogue"
 echo "settings exit: $rc_settings"
+echo "navigation exit: $rc_navigation"
 if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ] && [ "$rc_bandwidth" -eq 0 ] && [ "$rc_deletion_ui" -eq 0 ] && [ "$rc_recovery_ui" -eq 0 ] && [ "$rc_catalogue" -eq 0 ] && [ "$rc_portable_catalogue" -eq 0 ] && \
-[ "$rc_settings" -eq 0 ]; then
+[ "$rc_settings" -eq 0 ] && [ "$rc_navigation" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"
