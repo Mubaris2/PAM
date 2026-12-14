@@ -80,6 +80,13 @@ class StoragePanel(QWidget):
     #: Emitted after a scan, with a sentence describing what happened.
     scanFinished = Signal(str)
 
+    #: Emitted when storage came back and verified copies were restored.
+    #: The first argument is the list of storage ids that returned; the
+    #: second is the set of media ids that were eligible *before* the
+    #: reconnect, so the Deletion section can work out what became
+    #: newly eligible.
+    storageReconnected = Signal(list, set)
+
     def __init__(
         self,
         database: Database | None = None,
@@ -246,7 +253,20 @@ class StoragePanel(QWidget):
         # A space that is registered but no longer there must stop being
         # available: a copy that cannot be seen cannot be counted.
         gone = 0
-        back = 0
+        back: list[str] = []
+
+        # Which items were eligible *before* the reconnect. The
+        # Deletion section needs this to know what the reconnect made
+        # newly eligible, and it cannot work it out afterwards: by then
+        # the copies are already restored.
+        from pam.deletion import EligibilityCalculator
+
+        calculator = EligibilityCalculator(self.db_connection)
+        before = {
+            result.media_id
+            for result in calculator.report().eligible
+        }
+
         for space in self.registry.list_all():
             present = bool(space.mount_path) and Path(space.mount_path or "").exists()
             if not present and space.is_available:
@@ -254,7 +274,7 @@ class StoragePanel(QWidget):
                 gone += 1
             elif present and not space.is_available:
                 self.reconciler.reconnect(space.storage_id, space.mount_path)
-                back += 1
+                back.append(space.storage_id)
 
         # Re-hash the replicas so the states shown are facts about the
         # bytes on disk rather than what was true last week.
@@ -269,7 +289,12 @@ class StoragePanel(QWidget):
         if gone:
             message += f" {gone} space(s) went away."
         if back:
-            message += f" {back} space(s) came back."
+            message += f" {len(back)} space(s) came back."
+            # Tell the rest of the application that a reconnect restored
+            # verified copies. The Deletion section turns this into the
+            # single Yes/No question for the batch that became newly
+            # eligible.
+            self.storageReconnected.emit(list(back), before)
         self.status.setText(message)
         self.scanFinished.emit(message)
         return message

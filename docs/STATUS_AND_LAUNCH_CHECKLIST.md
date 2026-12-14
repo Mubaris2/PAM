@@ -10,9 +10,9 @@ worth launching as a real tool.
 
 ## 1. What is built and working
 
-29 commits, 1073 automated tests, one step per commit. Each step below is
-implemented, has its own tests, and is committed. Steps 1–27 of `PLAN.md` are
-done; 10 remain.
+30 commits, 1101 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–28 of `PLAN.md` are
+done; 9 remain.
 
 | Step | Area | What it does | Where |
 | --- | --- | --- | --- |
@@ -43,6 +43,7 @@ done; 10 remain.
 | 25 | Storage management | Scan on entry, register/skip detected spaces, capacity and physical-disk grouping, per-space replica list with verification state | `src/pam/ui/storage/` |
 | 26 | Cloud storage | Optional rclone integration: multiple providers, capacity where reported, per-provider bandwidth/concurrency limits, inventory, auto-upload; only a verified provider counts toward the two-copy rule | `src/pam/storage/cloud/`, `src/pam/ui/storage/cloud_view.py` |
 | 27 | Bandwidth management | Adaptive global internet cap with a manual override, per-provider shares and concurrency, idle-allocation borrowing, usage measured from real transfers | `src/pam/jobs/bandwidth.py`, `src/pam/settings/bandwidth.py`, `src/pam/ui/settings/bandwidth_panel.py` |
+| 28 | Deletion UI | Candidates with source path and verified-copy count, explicit per-item confirmation, per-file results, visible tombstones, one Yes/No for a reconnect batch | `src/pam/ui/deletion/` |
 
 ### The safety rules are the point
 
@@ -64,10 +65,10 @@ These are implemented and tested, and they are the parts that must not regress:
 - Recovery reads the disk, not the job record. Destructive jobs are never
   replayed automatically.
 
-### The two UI sections that do not exist yet
+### The one UI section that does not exist yet
 
-**Archive**, **Search**, **Ingestion** and **Storage** are built. The other
-two navigation entries (**Deletion** and **Catalogue**) are present but
+**Archive**, **Search**, **Ingestion**, **Deletion** and **Storage** are
+built. The remaining navigation entry (**Catalogue**) is present but
 **disabled**, so the navigation is honest about what is finished rather than
 hiding it.
 
@@ -76,12 +77,11 @@ hiding it.
 ## 2. What is *not* built yet
 
 Steps 20–37 of `PLAN.md` were all open when this was first written; Steps
-20–27 are now done. In rough order of how much they matter for a usable
+20–28 are now done. In rough order of how much they matter for a usable
 application:
 
 | Step | Missing piece | Consequence if you launch without it |
 | --- | --- | --- |
-| 28 | Deletion UI | **You cannot delete from the GUI.** The engine exists; the confirmation screen does not |
 | 29 | Recovery UI | No screen to re-copy from a healthy source |
 | 30 | Catalogue generation | No catalogue export |
 | 31 | Portable catalogue | **No encrypted portable catalogue.** This is a confirmed v1 requirement |
@@ -94,10 +94,11 @@ application:
 
 ### The three blockers for a real launch
 
-1. **No way to get media onto a second disk, or out of the archive, from the
-   UI.** Steps 25 and 28. The logic underneath is written and tested, but a user
-   cannot reach it. Today the only way to use PAM is the Python API or the
-   target-validation script.
+1. **No way to get media onto a second disk, or back from it, from the
+   UI.** The Deletion section (Step 28) and the Storage section (Step 25) are
+   both there now, but there is still no screen to re-copy from a healthy
+   source when a disk fails — that is Step 29. Today the only way to use PAM
+   is the Python API or the target-validation script.
 2. **No portable catalogue (Step 31).** The specification calls this
    confirmed-for-v1 and says explicitly not to downgrade it to post-v1. The
    128px WebP thumbnails it needs already exist from Step 18.
@@ -180,7 +181,7 @@ tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
 `tests/target-report/` (gitignored). The final report is copied back into
 `tests/TARGET_REPORT.md`.
 
-At the moment it has 27 substantive sections (plus a header and a result
+At the moment it has 28 substantive sections (plus a header and a result
 summary), all passing here. It is expected to be run again on Mint after each
 remaining step, and its sections are extended with every step.
 
@@ -191,9 +192,10 @@ remaining step, and its sections are extended with every step.
 ./venv/bin/pam-gui                # open the window
 ```
 
-The window opens on the Archive section. The other five entries are visible
+The window opens on the Archive section. The **Catalogue** entry is visible
 but disabled. Everything else in this document applies to the *engine*; the
-GUI currently exposes only browsing.
+GUI currently exposes browsing, searching, ingestion review, deletion
+review and storage management.
 
 ### 3.5 Things to know about the code you may want to change
 
@@ -217,7 +219,7 @@ GUI currently exposes only browsing.
 ### 3.6 Running the tests
 
 ```fish
-./venv/bin/pytest tests/ -q                          # 1073 tests
+./venv/bin/pytest tests/ -q                          # 1101 tests
 QT_QPA_PLATFORM=offscreen ./venv/bin/pytest tests/ -q # if Qt complains
 ```
 

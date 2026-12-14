@@ -180,7 +180,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Multiple cloud uploads respect global bandwidth cap, manual override works, idle provider allocation is borrowed by active providers, and settings allow configuring limits.
   - Tag: [builder]
 
-- [ ] Step 28: Deletion UI and confirmation workflow
+- [x] Step 28: Deletion UI and confirmation workflow
   - Files: `src/pam/ui/deletion/__init__.py`, `src/pam/ui/deletion/panel.py`, `src/pam/ui/deletion/candidates_view.py`, `src/pam/ui/deletion/confirmation_dialog.py`
   - Do: Implement Deletion section showing pending deletion candidates with source path, replica count, and verification status. After ingestion and replication jobs complete, eligible items appear in candidates list. User reviews candidates and explicitly confirms deletion. Single Yes or No dialog for reconnect-triggered batch. Display deletion results with explicit success or failure per item. Show tombstone records for completed deletions.
   - Done when: Deletion section lists candidates after replication, user confirms deletion batch, deletion executes only after confirmation, results show explicit success or failure, and tombstones are visible.

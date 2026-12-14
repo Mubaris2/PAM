@@ -3812,6 +3812,206 @@ print("BANDWIDTH RESULT: PASS")
 PY
 rc_bandwidth=${PIPESTATUS[0]}
 
+section "DELETION_UI"
+# The Deletion section on the real target: the candidates appear after
+# replication, cancelling the confirmation removes nothing, confirming
+# removes only the ticked files, every outcome is reported, and the
+# tombstone is visible.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" "$DISK1" "$DISK2" <<'PY' 2>&1 | tee "$REPORT_DIR/deletion_ui.txt"
+import hashlib
+import os
+import sys
+
+from PySide6.QtWidgets import QApplication
+
+from pam.config import AppConfig
+from pam.db.schema import Database
+from pam.media import MediaService
+from pam.replication import LocalReplicator
+from pam.storage.local import StorageRegistry
+from pam.ui.deletion.candidates_view import CandidatesView
+from pam.ui.deletion.confirmation_dialog import ConfirmationDialog
+from pam.ui.deletion.panel import DeletionPanel
+from pam.ui.main_window import MainWindow
+
+source, disk1, disk2 = sys.argv[1], sys.argv[2], sys.argv[3]
+
+problems = []
+app = QApplication.instance() or QApplication([])
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+registry = StorageRegistry(conn)
+
+
+def register(storage_id, mount, device):
+    conn.execute(
+        "INSERT INTO storage_spaces (storage_id, display_name, storage_type, "
+        "physical_device_id, mount_path, is_available, is_selected, is_verified) "
+        "VALUES (?,?,?,?,?,1,1,1)",
+        (storage_id, storage_id, "local", device, mount),
+    )
+    conn.commit()
+
+
+# Two spaces on two DIFFERENT physical devices.
+S1 = os.path.join(disk1, "dui_space1")
+S2 = os.path.join(disk2, "dui_space2")
+for d in (S1, S2):
+    os.makedirs(d, exist_ok=True)
+register("fs:dui-space-1", S1, "dui-disk-a")
+register("fs:dui-space-2", S2, "dui-disk-b")
+
+# A source file with unique content.
+src_dir = os.path.join(source, "deletion_ui")
+os.makedirs(src_dir, exist_ok=True)
+original = os.path.join(src_dir, "ui_to_delete.jpg")
+content = os.urandom(32 * 1024) + b"step28-deletion-ui"
+with open(original, "wb") as f:
+    f.write(content)
+media, _ = MediaService(conn).register_file(
+    original, hashlib.sha256(content).hexdigest()
+)
+
+print("== replicate to two independent disks ==")
+batch = LocalReplicator(conn, registry=registry).replicate(
+    media,
+    source_path=original,
+    spaces=[registry.get("fs:dui-space-1"), registry.get("fs:dui-space-2")],
+)
+if not batch.all_verified:
+    problems.append("the copies were not both verified")
+
+# -- the section lists the candidates ---------------------------------------
+print("\n== the candidates appear after replication ==")
+panel = DeletionPanel(database=db)
+panel.refresh()
+
+
+def tick_only(panel, source_path):
+    """Tick just one candidate.
+
+    This script shares one database with every other section, so the
+    candidate list holds items from elsewhere too. Ticking only this
+    section's own source is what a user would do, and it keeps the
+    other sections' files alive.
+    """
+    from PySide6.QtCore import Qt
+
+    panel.candidates_view.clear_selection()
+    for row, candidate in enumerate(panel.candidates_view.candidates()):
+        if candidate.source_path == source_path:
+            panel.candidates_view.table.item(row, 0).setCheckState(Qt.Checked)
+            return True
+    return False
+
+
+rows = panel.candidates_view.table.rowCount()
+print("candidate rows:", rows)
+if rows < 1:
+    problems.append("the Deletion section listed no candidates after replication")
+
+mine = [c for c in panel.candidates_view.candidates() if c.source_path == original]
+if len(mine) != 1:
+    problems.append("the section did not list the replicated source")
+else:
+    copies = panel.candidates_view.table.item(0, 3)
+    print("verified copies shown:", copies.text())
+    if copies.text() != "2":
+        problems.append("the section did not show the verified copy count")
+
+# -- nothing is deleted without a selection --------------------------------
+print("\n== nothing happens without a selection ==")
+if panel.delete_selected() is not None:
+    problems.append("a deletion happened with nothing selected")
+if not os.path.exists(original):
+    problems.append("the source was deleted with nothing selected")
+
+# -- cancelling the confirmation removes nothing ---------------------------
+print("\n== cancelling the confirmation removes nothing ==")
+panel.refresh()
+tick_only(panel, original)
+ConfirmationDialog.exec = lambda self: 0
+outcome = panel.delete_selected()
+if outcome is not None:
+    problems.append("a deletion happened after the confirmation was cancelled")
+if not os.path.exists(original):
+    problems.append("the source was deleted after the confirmation was cancelled")
+print("the source is still there:", os.path.exists(original))
+
+# -- confirming the confirmation removes it --------------------------------
+print("\n== confirming deletes the ticked source ==")
+panel.refresh()
+tick_only(panel, original)
+ConfirmationDialog.exec = lambda self: 1
+outcome = panel.delete_selected()
+if outcome is None:
+    problems.append("the confirmed deletion did not run")
+else:
+    print(outcome.summary())
+    if outcome.deleted_count != 1:
+        problems.append("the confirmed deletion deleted %d file(s)"
+                        % outcome.deleted_count)
+if os.path.exists(original):
+    problems.append("the confirmed deletion did not remove the source")
+
+# -- the results are shown one file at a time ------------------------------
+print("\n== the results are shown explicitly ==")
+if panel.results_table.rowCount() != 1:
+    problems.append("the results table did not show one row per file")
+else:
+    print("result:", panel.results_table.item(0, 1).text())
+    print("detail:", panel.results_table.item(0, 2).text())
+    if panel.results_table.item(0, 1).text() != "deleted":
+        problems.append("the result did not report success explicitly")
+
+# -- the tombstone is visible ----------------------------------------------
+print("\n== the tombstone is visible ==")
+if panel.tombstone_table.rowCount() < 1:
+    problems.append("the tombstone is not visible")
+else:
+    print("tombstone rows:", panel.tombstone_table.rowCount())
+
+# -- the verified copies survived ------------------------------------------
+print("\n== the verified copies survived ==")
+from pam.replication import ReplicaRepository
+
+replicas = ReplicaRepository(conn).list_for_media(media.media_id)
+present = 0
+for replica in replicas:
+    path = replica["replica_path"] if isinstance(replica, dict) else replica.replica_path
+    if os.path.exists(path):
+        present += 1
+print("copies still present:", present)
+if present != 2:
+    problems.append("the verified copies did not survive the source deletion")
+
+# -- the navigation ---------------------------------------------------------
+print("\n== the section is in the navigation ==")
+window = MainWindow()
+from pam.ui.main_window import SECTIONS
+
+window.select_section("Deletion")
+print("deletion page:", window.pages.widget(SECTIONS.index("Deletion")).objectName())
+if window.pages.widget(SECTIONS.index("Deletion")).objectName() != "deletion-panel":
+    problems.append("the Deletion section is not a real panel")
+
+db.close()
+
+if problems:
+    print("\nPROBLEMS:")
+    for problem in problems:
+        print(" -", problem)
+    print("DELETION_UI RESULT: FAIL")
+    sys.exit(1)
+print("DELETION_UI RESULT: PASS")
+PY
+rc_deletion_ui=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -3838,7 +4038,8 @@ echo "extractors exit: $rc_extractors"
 echo "storage exit: $rc_storage"
 echo "cloud exit: $rc_cloud"
 echo "bandwidth exit: $rc_bandwidth"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ] && [ "$rc_bandwidth" -eq 0 ]; then
+echo "deletion_ui exit: $rc_deletion_ui"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ] && [ "$rc_bandwidth" -eq 0 ] && [ "$rc_deletion_ui" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

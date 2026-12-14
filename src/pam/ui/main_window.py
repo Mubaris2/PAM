@@ -4,9 +4,9 @@ The navigation order is fixed by the specification, so it is a plain
 list rather than something clever: Archive, Search, Ingestion,
 Deletion, Catalogue, Storage.
 
-Sections other than Archive, Search, Ingestion and Storage are placeholders.
-They are shown as disabled rather than hidden, because a navigation that
-silently drops things looks broken rather than unfinished.
+Sections other than Archive, Search, Ingestion, Deletion and Storage are
+placeholders. They are shown as disabled rather than hidden, because a
+navigation that silently drops things looks broken rather than unfinished.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ SECTIONS: tuple[str, ...] = (
 
 #: The sections that have a real implementation.
 READY_SECTIONS: frozenset[str] = frozenset(
-    {"Archive", "Search", "Ingestion", "Storage"}
+    {"Archive", "Search", "Ingestion", "Deletion", "Storage"}
 )
 
 
@@ -60,6 +60,8 @@ class MainWindow(QMainWindow):
             self.nav.addItem(item)
 
         self.pages = QStackedWidget()
+        self.deletion_panel = None
+        self.storage_panel = None
         for name in SECTIONS:
             if name == "Archive":
                 from pam.ui.archive.browser import ArchiveBrowser
@@ -73,12 +75,28 @@ class MainWindow(QMainWindow):
                 from pam.ui.ingestion.panel import IngestionPanel
 
                 self.pages.addWidget(IngestionPanel(parent=self))
+            elif name == "Deletion":
+                from pam.ui.deletion.panel import DeletionPanel
+
+                self.deletion_panel = DeletionPanel(parent=self)
+                self.pages.addWidget(self.deletion_panel)
             elif name == "Storage":
                 from pam.ui.storage.panel import StoragePanel
 
-                self.pages.addWidget(StoragePanel(parent=self))
+                self.storage_panel = StoragePanel(parent=self)
+                self.pages.addWidget(self.storage_panel)
             else:
                 self.pages.addWidget(_placeholder(name))
+
+        # A reconnect restores verified copies, and that may make some
+        # sources newly eligible for deletion. The Storage section is
+        # the one that notices the reconnect, so it hands the fact over
+        # and the Deletion section turns it into the single Yes/No
+        # question for the batch.
+        if self.storage_panel is not None and self.deletion_panel is not None:
+            self.storage_panel.storageReconnected.connect(
+                self.deletion_panel.offer_reconnect
+            )
 
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.nav.currentRowChanged.connect(self._on_section_changed)
