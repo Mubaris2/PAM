@@ -3540,6 +3540,150 @@ print("STORAGE RESULT: PASS")
 PY
 rc_storage=${PIPESTATUS[0]}
 
+section "CLOUD"
+# Cloud storage through rclone: the providers are listed, the inventory
+# shows where each item exists, and an unverified provider never counts
+# toward the two-copy rule.
+#
+# Cloud is optional, so a machine with no rclone and no providers is a
+# NOTE, not a failure. What must hold on every machine is the safety
+# rule: an unverified provider contributes nothing.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - "$SOURCE" <<'PY' 2>&1 | tee "$REPORT_DIR/cloud.txt"
+import os
+import shutil
+import sys
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+from pam.db.schema import Database
+from pam.config import AppConfig
+from pam.storage.cloud.bandwidth import BandwidthBudget, ProviderLimits, TransferDirection
+from pam.storage.cloud.provider_registry import CloudProvider, ProviderRegistry, ProviderState
+from pam.storage.cloud.rclone_adapter import RcloneAdapter
+from pam.storage.cloud.service import CloudStorageService
+from pam.ui.storage.cloud_view import CloudPanel
+
+problems = []
+notes = []
+app = QApplication.instance() or QApplication([])
+
+config = AppConfig.load()
+db = Database(config.database_path)
+db.migrate()
+conn = db.connect()
+
+providers = ProviderRegistry(conn, config.config_path.parent)
+adapter = RcloneAdapter()
+
+# -- rclone is optional; its absence is reported, not an error -------------
+if not adapter.is_available():
+    notes.append("rclone is not installed, so the real provider list was not exercised")
+else:
+    remotes = adapter.list_remotes()
+    print("rclone remotes:", remotes)
+    if not remotes:
+        notes.append("rclone is installed but has no remotes configured")
+
+# -- the bandwidth budget respects the global cap ---------------------------
+budget = BandwidthBudget()
+budget.set_global_limit(2 * 1024**2)
+budget.set_provider_limits(
+    "check-provider", ProviderLimits(upload_bytes_per_second=1024**2, max_concurrent_uploads=2)
+)
+budget.mark_active("check-provider")
+budget.mark_active("other-provider")
+limit = budget.effective_limit("check-provider")
+if limit is None or limit > 2 * 1024**2:
+    problems.append("the global bandwidth cap was exceeded")
+print("effective limit under the cap:", limit)
+args = budget.rclone_bandwidth_args("check-provider")
+if args and not args[1].endswith("K"):
+    problems.append("the --bwlimit value is not in rclone's KiB/s form")
+
+# -- an unverified provider never counts toward deletion --------------------
+providers.add(CloudProvider(name="check-provider"))
+if providers.counts_toward_deletion("check-provider"):
+    problems.append("an unverified provider counted toward the two-copy rule")
+providers.set_state("check-provider", ProviderState.VERIFIED)
+if not providers.counts_toward_deletion("check-provider"):
+    problems.append("a verified provider did not count toward the two-copy rule")
+
+# The state is a fact about the archive's safety, so it lives in the
+# database and a hand-edited settings file cannot change it.
+row = conn.execute(
+    "SELECT state FROM cloud_providers WHERE provider_name = 'check-provider'"
+).fetchone()
+if row is None:
+    problems.append("the provider state was not recorded in the database")
+elif row["state"] != "verified":
+    problems.append("the provider state was not recorded as verified")
+
+# -- the cloud space is independent of every local disk ----------------------
+service = CloudStorageService(conn, adapter=adapter, providers=providers)
+space = service.ensure_storage_space(providers.get("check-provider"))
+if space.independence_key != "cloud:check-provider":
+    problems.append("the cloud space is not independent of the local disks")
+
+# -- the inventory shows where each item exists -----------------------------
+from pam.media.repository import MediaService
+from pam.replication.repository import ReplicaRepository
+from pam.replication.state_machine import ReplicaState
+
+source = Path(sys.argv[1]) / "cloud"
+source.mkdir(parents=True, exist_ok=True)
+original = source / "cloud_check.jpg"
+original.write_bytes(b"cloud-check-bytes")
+
+import hashlib
+digest = hashlib.sha256(original.read_bytes()).hexdigest()
+media, _ = MediaService(conn).register_file(original, digest)
+
+repo = ReplicaRepository(conn)
+repo.create(media.media_id, "check-provider", "check-provider:PAM/Media/cloud_check.jpg",
+            ReplicaState.VERIFIED)
+entries = service.inventory()
+if not entries:
+    problems.append("the inventory is empty")
+else:
+    found = [e for e in entries if e.media_id == media.media_id]
+    if not found:
+        problems.append("the item is missing from the inventory")
+    elif "check-provider" not in found[0].providers:
+        problems.append("the verified provider is not shown in the inventory")
+
+# -- the cloud UI is in the Storage section ---------------------------------
+panel = CloudPanel(service)
+panel.refresh()
+if panel.view.provider_table.rowCount() == 0 and adapter.is_available():
+    print("cloud providers shown:", panel.view.provider_table.rowCount())
+
+# -- local operation works with no cloud configured -------------------------
+if not adapter.is_available():
+    empty = ProviderRegistry(conn, config.config_path.parent / "empty")
+    empty_service = CloudStorageService(conn, adapter=adapter, providers=empty)
+    if empty_service.sync_providers() != []:
+        problems.append("providers appeared without rclone")
+    print("cloud is optional: local operation is unaffected")
+
+db.close()
+
+if notes:
+    print("\nNOTES:")
+    for note in notes:
+        print(" -", note)
+if problems:
+    print("\nPROBLEMS:")
+    for problem in problems:
+        print(" -", problem)
+    print("CLOUD RESULT: FAIL")
+    sys.exit(1)
+print("CLOUD RESULT: PASS")
+PY
+rc_cloud=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -3564,7 +3708,8 @@ echo "ingestion_ui exit: $rc_ingestion_ui"
 echo "optical exit: $rc_optical"
 echo "extractors exit: $rc_extractors"
 echo "storage exit: $rc_storage"
-if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ]; then
+echo "cloud exit: $rc_cloud"
+if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"

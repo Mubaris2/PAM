@@ -168,7 +168,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Entering Storage section discovers available devices, user can register or skip detected storage, registered storage shows replica counts and states, and scan button refreshes discovery and verification.
   - Tag: [builder]
 
-- [ ] Step 26: Cloud provider integration with rclone
+- [x] Step 26: Cloud provider integration with rclone
   - Files: `src/pam/storage/cloud/__init__.py`, `src/pam/storage/cloud/rclone_adapter.py`, `src/pam/storage/cloud/provider_registry.py`, `src/pam/storage/cloud/bandwidth.py`
   - Do: Implement cloud storage adapter using rclone. Support multiple provider types through rclone config. Display available storage and capacity where provider exposes it. Track provider-specific upload and download bandwidth limits. Track per-provider concurrency limits. Implement inventory showing which media exists at which provider. Support automatic upload when configured. Cloud storage is optional and not required for basic operation. Provider must be verified before its copies count toward deletion eligibility.
   - Done when: Can configure rclone provider, list remote files for inventory, upload media with bandwidth and concurrency limits respected, track cloud replicas separately, and verify cloud provider before counting copies.

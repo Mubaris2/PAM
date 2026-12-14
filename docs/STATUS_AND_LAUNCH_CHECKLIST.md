@@ -10,9 +10,9 @@ worth launching as a real tool.
 
 ## 1. What is built and working
 
-27 commits, 981 automated tests, one step per commit. Each step below is
-implemented, has its own tests, and is committed. Steps 1–25 of `PLAN.md` are
-done; 12 remain.
+28 commits, 1034 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–26 of `PLAN.md` are
+done; 11 remain.
 
 | Step | Area | What it does | Where |
 | --- | --- | --- | --- |
@@ -41,6 +41,7 @@ done; 12 remain.
 | 23 | Optical media | Direct read first, `ddrescue` imaging fallback, per-origin file lists, unreadable portions reported | `src/pam/ingestion/optical.py`, `imaging.py`, `src/pam/ui/ingestion/optical_panel.py` |
 | 24 | Extractor management | Enable/disable extractors, availability and install hints, re-extract selected media; PAM never installs packages | `src/pam/metadata/installation.py`, `src/pam/ui/ingestion/extractors_panel.py` |
 | 25 | Storage management | Scan on entry, register/skip detected spaces, capacity and physical-disk grouping, per-space replica list with verification state | `src/pam/ui/storage/` |
+| 26 | Cloud storage | Optional rclone integration: multiple providers, capacity where reported, per-provider bandwidth/concurrency limits, inventory, auto-upload; only a verified provider counts toward the two-copy rule | `src/pam/storage/cloud/`, `src/pam/ui/storage/cloud_view.py` |
 
 ### The safety rules are the point
 
@@ -74,13 +75,12 @@ hiding it.
 ## 2. What is *not* built yet
 
 Steps 20–37 of `PLAN.md` were all open when this was first written; Steps
-20–25 are now done. In rough order of how much they matter for a usable
+20–26 are now done. In rough order of how much they matter for a usable
 application:
 
 | Step | Missing piece | Consequence if you launch without it |
 | --- | --- | --- |
-| 26 | Cloud via rclone | Cloud storage is entirely absent; `rclone` is not installed here either |
-| 27 | Bandwidth management | No global internet budget |
+| 27 | Bandwidth management | No global internet budget; per-provider limits exist but the global cap has no UI |
 | 28 | Deletion UI | **You cannot delete from the GUI.** The engine exists; the confirmation screen does not |
 | 29 | Recovery UI | No screen to re-copy from a healthy source |
 | 30 | Catalogue generation | No catalogue export |
@@ -180,7 +180,7 @@ tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
 `tests/target-report/` (gitignored). The final report is copied back into
 `tests/TARGET_REPORT.md`.
 
-At the moment it has 25 substantive sections (plus a header and a result
+At the moment it has 26 substantive sections (plus a header and a result
 summary), all passing here. It is expected to be run again on Mint after each
 remaining step, and its sections are extended with every step.
 
@@ -206,9 +206,10 @@ GUI currently exposes only browsing.
   two logical items, no matter how the code is written.
 - **SQLite connections are per-thread.** Worker threads must use
   `Database.thread_connect()`.
-- **`SCHEMA_VERSION` is 3.** Step 17 added migration
-  `002_tag_group_history.sql`; Step 21 added `003_saved_searches.sql`; the
-  Step 1 migration tests now expect all three.
+- **`SCHEMA_VERSION` is 4.** Step 17 added migration
+  `002_tag_group_history.sql`; Step 21 added `003_saved_searches.sql`; Step 26
+  added `004_cloud_providers.sql`; the Step 1 migration tests now expect all
+  four.
 - **`AppConfig.save()` writes only a few keys** (`app_name`, `log_level`,
   `worker_thread_limit`). Step 32 replaces this with a proper settings system,
   so anything written to `settings.json` today will need migrating.
@@ -216,7 +217,7 @@ GUI currently exposes only browsing.
 ### 3.6 Running the tests
 
 ```fish
-./venv/bin/pytest tests/ -q                          # 981 tests
+./venv/bin/pytest tests/ -q                          # 1034 tests
 QT_QPA_PLATFORM=offscreen ./venv/bin/pytest tests/ -q # if Qt complains
 ```
 
@@ -232,7 +233,7 @@ needed. `pytest` is in the `dev` extra.
 2. **Step 34** — the job monitor. Without it, every long operation is opaque.
 3. **Step 31** — the portable catalogue, because the specification refuses to
    let it slip.
-4. Steps 26, 27, 29, 30, 32, 33, 35 as they become relevant.
+4. Steps 27, 29, 30, 32, 33, 35 as they become relevant.
 5. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
    These should be done *last*, when the feature set has stopped moving.
 

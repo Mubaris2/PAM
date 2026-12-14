@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSplitter,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -55,8 +56,10 @@ from pam.replication.models import Replica
 from pam.replication.reconciliation import StorageReconciler
 from pam.replication.repository import ReplicaRepository
 from pam.replication.state_machine import ReplicaState
+from pam.storage.cloud.service import CloudStorageService
 from pam.storage.local import LocalStorageDiscovery, StorageRegistry, ensure_archive_root
 from pam.storage.models import DetectedStorage, RegisteredStorage
+from pam.ui.storage.cloud_view import CloudPanel
 from pam.ui.storage.discovery_view import DiscoveryView, human_size
 from pam.ui.storage.replica_view import ReplicaView
 
@@ -85,6 +88,7 @@ class StoragePanel(QWidget):
         scanner: IntegrityScanner | None = None,
         reconciler: StorageReconciler | None = None,
         skipped_store: "SkippedStorageStore | None" = None,
+        cloud_service: CloudStorageService | None = None,
     ):
         super().__init__(parent)
         self.database = database or _default_database()
@@ -98,6 +102,7 @@ class StoragePanel(QWidget):
             self.db_connection, registry=self.registry
         )
         self.skipped_store = skipped_store or SkippedStorageStore()
+        self.cloud_service = cloud_service or CloudStorageService(self.db_connection)
 
         self._detected: list[DetectedStorage] = []
         self._registered: list[RegisteredStorage] = []
@@ -168,9 +173,23 @@ class StoragePanel(QWidget):
         top.addWidget(self.scan_button)
         top.addStretch(1)
 
+        # The local spaces and the cloud providers live on separate tabs,
+        # because they are different things: one is a disk attached to
+        # this machine, the other is a service reached over the
+        # internet. Cloud is optional, and its tab is still there when
+        # nothing is configured — a missing tab looks like a missing
+        # feature.
+        self.tabs = QTabWidget()
+        self.tabs.setObjectName("storage-tabs")
+        self.tabs.addTab(splitter, "Local storage")
+
+        self.cloud_panel = CloudPanel(self.cloud_service)
+        self.cloud_panel.messageChanged.connect(self.status.setText)
+        self.tabs.addTab(self.cloud_panel, "Cloud")
+
         layout = QVBoxLayout(self)
         layout.addLayout(top)
-        layout.addWidget(splitter, 1)
+        layout.addWidget(self.tabs, 1)
         self.setObjectName("storage-panel")
 
     # -- entering the section --------------------------------------------
@@ -216,6 +235,14 @@ class StoragePanel(QWidget):
         self.scanFinished.emit(message)
         return message
 
+    def refresh_cloud(self) -> str:
+        """Look at the cloud providers and the inventory again.
+
+        Cloud is optional, so a machine with no rclone and no providers
+        simply has nothing to show. That is not an error.
+        """
+        return self.cloud_panel.refresh()
+
     def on_enter(self) -> None:
         """Called when the user opens the Storage section.
 
@@ -224,6 +251,7 @@ class StoragePanel(QWidget):
         moment to look.
         """
         self.scan()
+        self.refresh_cloud()
 
     # -- discovery -------------------------------------------------------
 
