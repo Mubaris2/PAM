@@ -10,9 +10,9 @@ worth launching as a real tool.
 
 ## 1. What is built and working
 
-35 commits, 1290 automated tests, one step per commit. Each step below is
-implemented, has its own tests, and is committed. Steps 1–33 of `PLAN.md` are
-done; 4 remain.
+36 commits, 1331 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–34 of `PLAN.md` are
+done; 3 remain.
 
 | Step | Area | What it does | Where |
 | --- | --- | --- | --- |
@@ -49,6 +49,7 @@ done; 4 remain.
 | 31 | Portable catalogue | **No encrypted portable catalogue.** This is a confirmed v1 requirement | `src/pam/catalogue/{encryption,portable,viewer}.py`, `src/pam/ui/catalogue/portable_panel.py` |
 | 32 | Settings panel | Centralised settings with the agreed defaults, persisted immediately, reachable from every section | `src/pam/settings/{models,persistence}.py`, `src/pam/ui/settings/` |
 | 33 | Navigation and routing | Six sections in the specification's order, current section marked, each section's UI loaded and kept, last section remembered across restarts | `src/pam/ui/main_window_navigation.py`, `src/pam/ui/routing.py` |
+| 34 | Job monitor | The job tree with parent/child jobs, priority, state and progress; the events and log of the selected job; pause, resume and confirmed cancel; timestamps shown in IST; reachable from every section | `src/pam/ui/jobs/` |
 
 ### The safety rules are the point
 
@@ -83,17 +84,16 @@ monitor (Step 34), so long work is visible while it runs.
 ## 2. What is *not* built yet
 
 Steps 20–37 of `PLAN.md` were all open when this was first written; Steps
-20–33 are now done. In rough order of how much they matter for a usable
+20–34 are now done. In rough order of how much they matter for a usable
 application:
 
 | Step | Missing piece | Consequence if you launch without it |
 | --- | --- | --- |
-| 34 | Job monitor | **No screen to see job progress or logs.** Jobs run but are invisible |
 | 35 | Desktop notifications | No notifications |
 | 36 | Packaging | No install script, no Mint test environment, no CI |
 | 37 | Integration tests + report | No end-to-end acceptance suite |
 
-### The three blockers for a real launch
+### The two blockers for a real launch
 
 1. **No way to get media onto a second disk from the UI.** The Deletion
    section (Step 28), the Storage section (Step 25) and the Recovery tab
@@ -102,11 +102,11 @@ application:
    there is still no screen that *starts* a replication from the UI. Today the
    only way to get media onto a second disk is the Python API or the
    target-validation script.
-2. **No job monitor (Step 34).** If anything goes wrong during a long
-   replication, the user has no way to see what happened. The job log is on
-   disk, but nothing surfaces it.
-3. **No desktop notifications (Step 35).** A failed replication is only seen
-   if the user happens to be looking at the section that was doing it.
+2. **No desktop notifications (Step 35).** A failed replication is only seen
+   if the user happens to be looking at the section that was doing it. The job
+   monitor (Step 34) means the work is now visible on demand, but nothing
+   still *pulls the user's attention* to a failure that happened while they
+   were doing something else.
 
 ---
 
@@ -183,7 +183,7 @@ tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
 `tests/target-report/` (gitignored). The final report is copied back into
 `tests/TARGET_REPORT.md`.
 
-At the moment it has 33 substantive sections (plus a header and a result
+At the moment it has 34 substantive sections (plus a header and a result
 summary), all passing here. It is expected to be run again on Mint after each
 remaining step, and its sections are extended with every step.
 
@@ -197,11 +197,11 @@ remaining step, and its sections are extended with every step.
 The window opens on the Archive section — or on whichever section you were
 last in, which is remembered in `~/.config/pam/navigation.json`. Every
 navigation entry is now enabled — **Catalogue** included — and the
-**Settings…** button in the toolbar opens the centralised settings screen
-from any section. Everything else in this document applies to the *engine*;
-the GUI currently exposes browsing, searching, ingestion review, deletion
-review, recovery, catalogue generation, the portable catalogue and storage
-management.
+**Settings…** and **Jobs…** buttons in the toolbar open the centralised
+settings screen and the job monitor from any section. Everything else in this
+document applies to the *engine*; the GUI currently exposes browsing,
+searching, ingestion review, deletion review, recovery, catalogue generation,
+the portable catalogue, storage management and job monitoring.
 
 ### 3.5 Things to know about the code you may want to change
 
@@ -229,11 +229,15 @@ management.
   own layout inside a container's layout: either leaves Qt with a layout
   item it can destroy twice, which shows up as a segfault during shutdown
   rather than as an exception.
+- **Job timestamps are stored in UTC and displayed in IST.** The conversion
+  lives in `pam.ui.jobs.log_view.format_timestamp` and nowhere else, so
+  there is exactly one place where it can go wrong. Use `zoneinfo` with
+  `Asia/Kolkata`; IST has no daylight saving.
 
 ### 3.6 Running the tests
 
 ```fish
-./venv/bin/pytest tests/ -q                          # 1290 tests
+./venv/bin/pytest tests/ -q                          # 1331 tests
 QT_QPA_PLATFORM=offscreen ./venv/bin/pytest tests/ -q # if Qt complains
 ```
 
@@ -244,9 +248,8 @@ needed. `pytest` is in the `dev` extra.
 
 ## 4. Recommended order of work from here
 
-1. **Step 34** — the job monitor. Without it, every long operation is opaque.
-2. Step 35 as it becomes relevant.
-3. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
+1. **Step 35** — the desktop notifications. The last of the launch blockers.
+2. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
    These should be done *last*, when the feature set has stopped moving.
 
 ---

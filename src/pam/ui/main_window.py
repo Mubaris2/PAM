@@ -113,8 +113,20 @@ class MainWindow(QMainWindow):
         self.settings_button = QPushButton("Settings…")
         self.settings_button.setObjectName("open-settings")
         self.settings_button.clicked.connect(self.open_settings)
+
+        # The job monitor is reachable from every section too. Long
+        # operations run in the background, and a user who cannot see
+        # them has no way of knowing whether they are working or stuck.
+        self.jobs_button = QPushButton("Jobs…")
+        self.jobs_button.setObjectName("open-jobs")
+        self.jobs_button.setToolTip(
+            "Show the running and finished jobs, their progress and their logs."
+        )
+        self.jobs_button.clicked.connect(self.open_jobs)
+
         toolbar = QToolBar("Settings", self)
         toolbar.setObjectName("settings-toolbar")
+        toolbar.addWidget(self.jobs_button)
         toolbar.addWidget(self.settings_button)
         self.addToolBar(toolbar)
 
@@ -257,6 +269,15 @@ class MainWindow(QMainWindow):
         from pam.ui.settings.panel import SettingsDialog
 
         dialog = SettingsDialog(parent=self)
+        dialog.exec()
+
+    # -- the job monitor ----------------------------------------------------
+
+    def open_jobs(self) -> None:
+        """Open the job monitor."""
+        from pam.ui.jobs.panel import JobMonitorDialog
+
+        dialog = JobMonitorDialog(parent=self)
         dialog.exec()
 
     # -- closing ------------------------------------------------------------

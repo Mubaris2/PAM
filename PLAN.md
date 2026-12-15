@@ -216,7 +216,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Main window shows six navigation items in correct order, clicking navigation loads corresponding section UI, current section is visually indicated, and last section is restored on restart.
   - Tag: [builder]
 
-- [ ] Step 34: Job progress and log visibility
+- [x] Step 34: Job progress and log visibility
   - Files: `src/pam/ui/jobs/__init__.py`, `src/pam/ui/jobs/panel.py`, `src/pam/ui/jobs/progress_view.py`, `src/pam/ui/jobs/log_view.py`
   - Do: Implement job monitoring UI accessible from all sections. Display active, pending, and completed jobs with priority, progress, and status. Show parent jobs with expandable child jobs. Display job logs and events. Provide pause button for jobs that support safe pause. Provide cancel button with confirmation for jobs in progress. Display timestamps in IST converted from UTC storage. Auto-refresh job list while jobs are active.
   - Done when: Job panel shows all jobs organized by parent-child relationships, displays progress and status, logs are visible, pause and cancel work where supported, and timestamps display in IST.

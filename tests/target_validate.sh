@@ -4758,6 +4758,143 @@ print("NAVIGATION RESULT: PASS")
 PY
 rc_navigation=${PIPESTATUS[0]}
 
+section "JOBS_UI"
+# The job monitor on the real target: the tree shows parents with their
+# children, the progress and the state are shown, the log and the events
+# are visible, pause and cancel work where they are supported, and the
+# timestamps are shown in IST.
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
+XDG_DATA_HOME="$XDG/data" XDG_CONFIG_HOME="$XDG/config" XDG_CACHE_HOME="$XDG/cache" \
+./venv/bin/python - <<'PY' 2>&1 | tee "$REPORT_DIR/jobs_ui.txt"
+import os
+import sys
+
+from PySide6.QtWidgets import QApplication, QPushButton
+
+from pam.db.schema import Database
+from pam.jobs.models import JobState
+from pam.jobs.scheduler import JobScheduler
+from pam.ui.jobs.log_view import format_timestamp
+from pam.ui.jobs.panel import JobMonitorPanel
+
+problems = []
+app = QApplication.instance() or QApplication([])
+
+config = os.path.join(os.environ["XDG_CONFIG_HOME"], "pam")
+os.makedirs(config, exist_ok=True)
+db_path = os.path.join(config, "jobs_ui.db")
+if os.path.exists(db_path):
+    os.unlink(db_path)
+
+database = Database(db_path)
+database.migrate()
+scheduler = JobScheduler(database.connect())
+
+# -- a parent job with children -------------------------------------------
+print("== a parent job with children ==")
+parent = scheduler.create_job("replication_batch", total=3)
+for index in range(3):
+    scheduler.create_child(parent.job_id, "replicate", config={"n": index})
+scheduler.transition(parent.job_id, JobState.RUNNING)
+scheduler.update_progress(parent.job_id, 1, 3)
+scheduler.log_event(parent.job_id, "copied", "Copied the first file")
+
+panel = JobMonitorPanel(database=database)
+panel.refresh()
+
+tree = panel.progress_view.tree
+print("roots:", tree.topLevelItemCount())
+if tree.topLevelItemCount() != 1:
+    problems.append(f"expected one parent at the top, got {tree.topLevelItemCount()}")
+
+root = tree.topLevelItem(0)
+print("parent:", root.text(0))
+print("children:", root.childCount())
+if root.childCount() != 3:
+    problems.append(f"expected three children, got {root.childCount()}")
+if root.text(0) != "replication batch":
+    problems.append(f"the parent is named {root.text(0)!r}")
+if root.text(2) != "Running":
+    problems.append(f"the parent's state is shown as {root.text(2)!r}")
+if "1 / 3" not in root.text(3):
+    problems.append(f"the progress is shown as {root.text(3)!r}")
+
+# -- the log and the events ------------------------------------------------
+print("\n== the log and the events ==")
+panel.progress_view.select_job(parent.job_id)
+print("status:", panel.status.text())
+print("event rows:", panel.log_view.events_table.rowCount())
+if panel.log_view.events_table.rowCount() < 1:
+    problems.append("the log shows no events")
+if "Copied the first file" not in panel.log_view.log_text.toPlainText():
+    problems.append("the log text does not hold the event")
+
+# -- the timestamps are shown in IST ---------------------------------------
+print("\n== the timestamps ==")
+shown = root.text(4)
+print("started (IST):", shown)
+if not shown:
+    problems.append("the started time is not shown")
+# 04:30 UTC is 10:00 IST.
+check = format_timestamp("2026-12-15T04:30:00.000Z")
+print("04:30 UTC is shown as:", check)
+if check != "15 Dec 2026, 10:00:00":
+    problems.append(f"the timestamp is not shown in IST: {check!r}")
+
+# -- pause, resume and cancel ---------------------------------------------
+print("\n== pause, resume and cancel ==")
+print("pause enabled:", panel.pause_button.isEnabled())
+if not panel.pause_button.isEnabled():
+    problems.append("the pause button is not enabled for a running job")
+
+if not panel.pause_selected():
+    problems.append("the job could not be paused")
+print("state after pause:", scheduler.get(parent.job_id).state)
+if scheduler.get(parent.job_id).state is not JobState.PAUSED:
+    problems.append("the job was not paused")
+
+print("resume enabled:", panel.resume_button.isEnabled())
+if not panel.resume_button.isEnabled():
+    problems.append("the resume button is not enabled for a paused job")
+if not panel.resume_selected():
+    problems.append("the job could not be resumed")
+if scheduler.get(parent.job_id).state is not JobState.RUNNING:
+    problems.append("the job was not resumed")
+
+print("cancel enabled:", panel.cancel_button.isEnabled())
+if not panel.cancel_button.isEnabled():
+    problems.append("the cancel button is not enabled for work in progress")
+if not panel.cancel_selected(confirm=False):
+    problems.append("the job could not be cancelled")
+if scheduler.get(parent.job_id).state is not JobState.CANCELLED:
+    problems.append("the job was not cancelled")
+print("cancel enabled after the job finished:", panel.cancel_button.isEnabled())
+if panel.cancel_button.isEnabled():
+    problems.append("the cancel button is still enabled for a finished job")
+
+panel.shutdown()
+
+# -- the monitor is reachable from every section ---------------------------
+print("\n== reaching the monitor ==")
+from pam.ui.main_window import MainWindow
+
+window = MainWindow()
+button = window.findChild(QPushButton, "open-jobs")
+print("jobs button:", button.objectName() if button else None)
+if button is None:
+    problems.append("there is no jobs button in the main window")
+window.deleteLater()
+
+if problems:
+    print("\nPROBLEMS:")
+    for problem in problems:
+        print(" -", problem)
+    print("JOBS_UI RESULT: FAIL")
+    sys.exit(1)
+print("JOBS_UI RESULT: PASS")
+PY
+rc_jobs_ui=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -4790,8 +4927,9 @@ echo "catalogue exit: $rc_catalogue"
 echo "portable_catalogue exit: $rc_portable_catalogue"
 echo "settings exit: $rc_settings"
 echo "navigation exit: $rc_navigation"
+echo "jobs_ui exit: $rc_jobs_ui"
 if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ] && [ "$rc_bandwidth" -eq 0 ] && [ "$rc_deletion_ui" -eq 0 ] && [ "$rc_recovery_ui" -eq 0 ] && [ "$rc_catalogue" -eq 0 ] && [ "$rc_portable_catalogue" -eq 0 ] && \
-[ "$rc_settings" -eq 0 ] && [ "$rc_navigation" -eq 0 ]; then
+[ "$rc_settings" -eq 0 ] && [ "$rc_navigation" -eq 0 ] && [ "$rc_jobs_ui" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"
