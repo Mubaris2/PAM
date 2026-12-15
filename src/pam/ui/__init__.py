@@ -19,6 +19,7 @@ Two rules run through the interface code:
 
 from __future__ import annotations
 
+import logging
 import sys
 
 from pam.ui.main_window import MainWindow
@@ -37,4 +38,15 @@ def run(argv: list[str] | None = None) -> int:
 
     window = MainWindow()
     window.show()
+
+    # The desktop notifications are optional, and they are started
+    # after the window is up so that a failure to find a notification
+    # service cannot stop the application from opening.
+    try:
+        window.start_notifications()
+    except Exception:  # pragma: no cover - best effort
+        logging.getLogger(__name__).warning(
+            "Could not start the desktop notifications", exc_info=True
+        )
+
     return app.exec()

@@ -80,6 +80,11 @@ class StoragePanel(QWidget):
     #: Emitted after a scan, with a sentence describing what happened.
     scanFinished = Signal(str)
 
+    #: Emitted when an integrity scan found damaged copies. The first
+    #: argument is the number of corrupted replicas and the second the
+    #: number of missing ones. A clean scan says nothing.
+    corruptionFound = Signal(int, int)
+
     #: Emitted when storage came back and verified copies were restored.
     #: The first argument is the list of storage ids that returned; the
     #: second is the set of media ids that were eligible *before* the
@@ -279,7 +284,13 @@ class StoragePanel(QWidget):
         # Re-hash the replicas so the states shown are facts about the
         # bytes on disk rather than what was true last week.
         report = self.scanner.scan()
+        self._last_report = report
         self._refresh_registered()
+
+        # Damaged copies are worth telling the user about, but a clean
+        # scan is not news.
+        if report.corrupted or report.missing:
+            self.corruptionFound.emit(report.corrupted, report.missing)
 
         message = (
             f"{len(self._detected)} space(s) detected, "

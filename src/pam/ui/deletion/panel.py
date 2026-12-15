@@ -88,6 +88,12 @@ class DeletionPanel(QWidget):
     #: Emitted with the number of files that failed.
     deletionFailed = Signal(int)
 
+    #: Emitted with the number of copies restored by a recovery.
+    recoveryCompleted = Signal(int)
+
+    #: Emitted with the number of copies a recovery could not restore.
+    recoveryFailed = Signal(int)
+
     def __init__(
         self,
         database: Database | None = None,
@@ -205,6 +211,8 @@ class DeletionPanel(QWidget):
         )
         self.recovery_panel.setObjectName("recovery-panel")
         self.recovery_panel.recoveryCompleted.connect(self._on_recovery_completed)
+        self.recovery_panel.recoveryCompleted.connect(self.recoveryCompleted.emit)
+        self.recovery_panel.recoveryFailed.connect(self.recoveryFailed.emit)
         self.tabs.addTab(self.recovery_panel, "Recovery")
 
         layout = QVBoxLayout(self)

@@ -222,7 +222,7 @@ Build PAM, a native desktop application for preserving, organizing, and managing
   - Done when: Job panel shows all jobs organized by parent-child relationships, displays progress and status, logs are visible, pause and cancel work where supported, and timestamps display in IST.
   - Tag: [builder]
 
-- [ ] Step 35: Desktop notifications for important events
+- [x] Step 35: Desktop notifications for important events
   - Files: `src/pam/ui/notifications.py`, `src/pam/jobs/events.py`
   - Do: Implement desktop notification system using platform notification API. Show notifications only for important events matching settings. Important events include job completion for High and Critical priority jobs, corruption detection, deletion completion, recovery results, and errors requiring user attention. Notifications include action buttons to open relevant section. Respect settings notification preference.
   - Done when: Important job completions show desktop notifications, notifications have action buttons opening relevant UI, and settings control whether notifications appear.

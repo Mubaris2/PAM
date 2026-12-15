@@ -19,9 +19,10 @@ wiring between them.
 
 from __future__ import annotations
 
+import logging
 import sys
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
@@ -31,7 +32,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pam.settings.persistence import SettingsStore
 from pam.ui.main_window_navigation import SectionNavigation
+from pam.jobs.events import ImportantEvent
+from pam.jobs.scheduler import JobScheduler
+from pam.ui.notifications import (
+    FreedesktopNotifier,
+    JobCompletionWatcher,
+    NotificationManager,
+)
 from pam.ui.routing import NavigationState, SectionRouter, SectionSpec
 
 #: The sections in the agreed order. Every section has a real
@@ -50,6 +59,14 @@ SECTIONS: tuple[str, ...] = (
 READY_SECTIONS: frozenset[str] = frozenset(
     {"Archive", "Search", "Ingestion", "Deletion", "Catalogue", "Storage"}
 )
+
+#: How often the window looks for jobs that have finished, in
+#: milliseconds. The jobs run on other threads, so this is a poll; it
+#: is slow enough not to matter and fast enough that the user is told
+#: while they are still looking at the screen.
+JOB_POLL_INTERVAL_MS = 2000
+
+logger = logging.getLogger(__name__)
 
 
 class MainWindow(QMainWindow):
@@ -82,6 +99,18 @@ class MainWindow(QMainWindow):
         )
         self.navigation_state = navigation_state or NavigationState()
 
+        # The desktop notifications. They are optional: a machine with
+        # no session bus, or a user who has turned them off, simply
+        # gets none, and nothing else changes.
+        self.notification_manager = NotificationManager(
+            notifier=FreedesktopNotifier(
+                on_action=self._on_notification_action
+            ),
+            settings_store=SettingsStore(),
+            open_section=self.select_section,
+            open_jobs=self.open_jobs,
+        )
+
         # The Archive section is the first one, and it is the one that
         # opens on a first run.
         #
@@ -101,6 +130,11 @@ class MainWindow(QMainWindow):
         # and the Deletion section turns it into the single Yes/No
         # question for the batch.
         self._connect_reconnect()
+
+        # The notifications watch the sections for the things worth
+        # telling the user about. The sections may not have been built
+        # yet, so the wiring is done again whenever one appears.
+        self._connect_notifications()
 
         splitter = _horizontal(self.nav, self.pages)
         splitter.setStretchFactor(0, 0)
@@ -186,6 +220,42 @@ class MainWindow(QMainWindow):
         """A section's page was just built."""
         if name == "Storage" and self.deletion_panel is not None:
             self._connect_reconnect()
+        self._connect_notifications()
+
+    def _connect_notifications(self) -> None:
+        """Let the sections report the events worth notifying about.
+
+        The panels are built the first time their section is opened, so
+        this is called again whenever a new one appears.
+        """
+        manager = getattr(self, "notification_manager", None)
+        if manager is None:
+            return
+
+        storage = self.storage_panel
+        if storage is not None and not getattr(storage, "_pam_notifications_wired", False):
+            storage._pam_notifications_wired = True
+            storage.corruptionFound.connect(
+                lambda corrupted, missing: manager.notify_corruption(
+                    corrupted, missing
+                )
+            )
+
+        deletion = self.deletion_panel
+        if deletion is not None and not getattr(deletion, "_pam_notifications_wired", False):
+            deletion._pam_notifications_wired = True
+            deletion.deletionCompleted.connect(
+                lambda count: manager.notify_deletion(count)
+            )
+            deletion.deletionFailed.connect(
+                lambda count: manager.notify_deletion(0, count)
+            )
+            deletion.recoveryCompleted.connect(
+                lambda count: manager.notify_recovery(count)
+            )
+            deletion.recoveryFailed.connect(
+                lambda count: manager.notify_recovery(0, count)
+            )
 
     def _connect_reconnect(self) -> None:
         """Let the Storage section tell the Deletion section about a reconnect.
@@ -279,6 +349,57 @@ class MainWindow(QMainWindow):
 
         dialog = JobMonitorDialog(parent=self)
         dialog.exec()
+
+    # -- the desktop notifications ------------------------------------------
+
+    def _on_notification_action(self, action_key: str, notification_id: str) -> None:
+        """The user pressed a button on a desktop notification."""
+        self.notification_manager.handle_action(action_key, notification_id)
+
+    def start_notifications(self) -> None:
+        """Open the notification service and start watching the jobs.
+
+        This is called once the window is up. It never fails: a machine
+        with no session bus simply gets no notifications.
+        """
+        notifier = self.notification_manager.notifier
+        if notifier is None:
+            return
+        try:
+            notifier.start()
+        except Exception:  # pragma: no cover - best effort
+            logger.warning("Could not start the notification service", exc_info=True)
+
+        self._job_watcher = JobCompletionWatcher(
+            JobScheduler(self._database_connection()), self.notification_manager
+        )
+        self._notification_timer = QTimer(self)
+        self._notification_timer.setInterval(JOB_POLL_INTERVAL_MS)
+        self._notification_timer.timeout.connect(self._poll_jobs)
+        self._notification_timer.start()
+
+    def _database_connection(self):
+        """A connection for the job watcher.
+
+        The watcher runs on the window's thread, and SQLite connections
+        belong to the thread that made them, so this opens one here.
+        """
+        from pam.config import AppConfig
+        from pam.db.schema import Database
+
+        database = Database(AppConfig.load().database_path)
+        self._notification_database = database
+        return database.connect()
+
+    def _poll_jobs(self) -> None:
+        """Look for jobs that have finished and notify about them."""
+        watcher = getattr(self, "_job_watcher", None)
+        if watcher is None:
+            return
+        try:
+            watcher.poll()
+        except Exception:  # pragma: no cover - best effort
+            logger.warning("Could not check the jobs for notifications", exc_info=True)
 
     # -- closing ------------------------------------------------------------
 

@@ -10,9 +10,9 @@ worth launching as a real tool.
 
 ## 1. What is built and working
 
-36 commits, 1331 automated tests, one step per commit. Each step below is
-implemented, has its own tests, and is committed. Steps 1–34 of `PLAN.md` are
-done; 3 remain.
+36 commits, 1365 automated tests, one step per commit. Each step below is
+implemented, has its own tests, and is committed. Steps 1–35 of `PLAN.md` are
+done; 2 remain.
 
 | Step | Area | What it does | Where |
 | --- | --- | --- | --- |
@@ -50,6 +50,7 @@ done; 3 remain.
 | 32 | Settings panel | Centralised settings with the agreed defaults, persisted immediately, reachable from every section | `src/pam/settings/{models,persistence}.py`, `src/pam/ui/settings/` |
 | 33 | Navigation and routing | Six sections in the specification's order, current section marked, each section's UI loaded and kept, last section remembered across restarts | `src/pam/ui/main_window_navigation.py`, `src/pam/ui/routing.py` |
 | 34 | Job monitor | The job tree with parent/child jobs, priority, state and progress; the events and log of the selected job; pause, resume and confirmed cancel; timestamps shown in IST; reachable from every section | `src/pam/ui/jobs/` |
+| 35 | Desktop notifications | Desktop notifications for the events that matter — High/Critical job completions, failures, needs-review, corruption, deletion completion, recovery results — with action buttons that open the relevant section; the *Notifications* setting decides how much PAM says | `src/pam/jobs/events.py`, `src/pam/ui/notifications.py` |
 
 ### The safety rules are the point
 
@@ -76,37 +77,37 @@ These are implemented and tested, and they are the parts that must not regress:
 **Archive**, **Search**, **Ingestion**, **Deletion**, **Catalogue** and
 **Storage** are all built, every navigation entry is enabled, and the
 centralised **Settings** screen is reachable from the toolbar in any of
-them. What is missing is not a section but a *feature inside* one: a job
-monitor (Step 34), so long work is visible while it runs.
+them. What is missing is not a section but a *feature inside* one: a way
+to *start* a replication from the UI.
 
 ---
 
 ## 2. What is *not* built yet
 
 Steps 20–37 of `PLAN.md` were all open when this was first written; Steps
-20–34 are now done. In rough order of how much they matter for a usable
+20–35 are now done. In rough order of how much they matter for a usable
 application:
 
 | Step | Missing piece | Consequence if you launch without it |
 | --- | --- | --- |
-| 35 | Desktop notifications | No notifications |
 | 36 | Packaging | No install script, no Mint test environment, no CI |
 | 37 | Integration tests + report | No end-to-end acceptance suite |
 
-### The two blockers for a real launch
+### The one blocker for a real launch
 
-1. **No way to get media onto a second disk from the UI.** The Deletion
-   section (Step 28), the Storage section (Step 25) and the Recovery tab
-   (Step 29) are all there now, so a lost copy can be restored from a healthy
-   one and a source can be removed once it is safely copied elsewhere — but
-   there is still no screen that *starts* a replication from the UI. Today the
-   only way to get media onto a second disk is the Python API or the
-   target-validation script.
-2. **No desktop notifications (Step 35).** A failed replication is only seen
-   if the user happens to be looking at the section that was doing it. The job
-   monitor (Step 34) means the work is now visible on demand, but nothing
-   still *pulls the user's attention* to a failure that happened while they
-   were doing something else.
+**No way to get media onto a second disk from the UI.** The Deletion
+section (Step 28), the Storage section (Step 25) and the Recovery tab
+(Step 29) are all there now, so a lost copy can be restored from a healthy
+one and a source can be removed once it is safely copied elsewhere — but
+there is still no screen that *starts* a replication from the UI. Today the
+only way to get media onto a second disk is the Python API or the
+target-validation script.
+
+The second blocker — no desktop notifications — is now **done** (Step 35).
+A failed replication, a corrupted copy, a finished deletion and a finished
+recovery all raise a desktop notification with a button that opens the
+section the event came from, and the *Notifications* setting decides how
+much PAM says.
 
 ---
 
@@ -183,7 +184,7 @@ tree, so it does **not** touch your real `~/.local/share/pam`. Results land in
 `tests/target-report/` (gitignored). The final report is copied back into
 `tests/TARGET_REPORT.md`.
 
-At the moment it has 34 substantive sections (plus a header and a result
+At the moment it has 35 substantive sections (plus a header and a result
 summary), all passing here. It is expected to be run again on Mint after each
 remaining step, and its sections are extended with every step.
 
@@ -237,7 +238,7 @@ the portable catalogue, storage management and job monitoring.
 ### 3.6 Running the tests
 
 ```fish
-./venv/bin/pytest tests/ -q                          # 1331 tests
+./venv/bin/pytest tests/ -q                          # 1365 tests
 QT_QPA_PLATFORM=offscreen ./venv/bin/pytest tests/ -q # if Qt complains
 ```
 
@@ -248,8 +249,7 @@ needed. `pytest` is in the `dev` extra.
 
 ## 4. Recommended order of work from here
 
-1. **Step 35** — the desktop notifications. The last of the launch blockers.
-2. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
+1. **Steps 36–37** — packaging, Mint environment, and the acceptance suite.
    These should be done *last*, when the feature set has stopped moving.
 
 ---

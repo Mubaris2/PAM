@@ -4895,6 +4895,142 @@ print("JOBS_UI RESULT: PASS")
 PY
 rc_jobs_ui=${PIPESTATUS[0]}
 
+section "NOTIFICATIONS"
+
+./venv/bin/python - <<'PY' 2>&1 | tee "$REPORT_DIR/notifications.txt"
+"""Step 35 on the real machine: the desktop notifications.
+
+The desktop's own notification server is used when there is one, so
+this proves the real D-Bus path rather than a mock. When there is no
+session bus the section reports a NOTE and still passes: a machine
+without a notification server is not a broken PAM.
+"""
+import os
+import sys
+
+sys.path.insert(0, "tests")
+
+from PySide6.QtWidgets import QApplication
+
+app = QApplication.instance() or QApplication([])
+
+from pam.jobs.events import (
+    EventImportance,
+    classify_corruption,
+    classify_deletion,
+    classify_job_event,
+    classify_recovery,
+)
+from pam.jobs.models import Job, JobState, Priority
+from pam.settings.models import AppSettings, NotificationLevel
+from pam.settings.persistence import SettingsStore
+from pam.ui.notifications import (
+    FreedesktopNotifier,
+    NotificationAction,
+    NotificationManager,
+    RecordingNotifier,
+    notifications_available,
+)
+
+problems = []
+
+# -- the classification -------------------------------------------------
+print("== what counts as important ==")
+
+high = Job(job_id="j1", job_type="replicate_batch", priority=Priority.HIGH,
+           state=JobState.SUCCEEDED)
+low = Job(job_id="j2", job_type="thumbnail", priority=Priority.LOW,
+          state=JobState.SUCCEEDED)
+failed = Job(job_id="j3", job_type="ingest", priority=Priority.HIGH,
+             state=JobState.FAILED, error_message="the disk was full")
+
+for name, job in (("high finished", high), ("low finished", low),
+                  ("failed", failed)):
+    event = classify_job_event(job)
+    print(f"{name:16} -> {event.importance.value:9} {event.summary}")
+    if name == "low finished" and event.importance is not EventImportance.ROUTINE:
+        problems.append("a low priority job was judged important")
+    if name == "failed" and event.importance is not EventImportance.IMPORTANT:
+        problems.append("a failed job was not judged important")
+
+for event in (classify_corruption(2), classify_deletion(1),
+               classify_recovery(1)):
+    print(f"{event.kind.value:15} -> {event.importance.value}")
+    if event.importance is not EventImportance.IMPORTANT:
+        problems.append(f"{event.kind.value} was not judged important")
+
+# -- the settings decide ------------------------------------------------
+print("\n== the setting decides ==")
+
+store = SettingsStore()
+recorder = RecordingNotifier()
+manager = NotificationManager(notifier=recorder, settings_store=store)
+
+settings = AppSettings()
+settings.notifications = NotificationLevel.NONE
+store.save(settings)
+if manager.notify_deletion(1) or recorder.sent:
+    problems.append("a notification was shown with the setting set to None")
+print("None        -> shown:", len(recorder.sent))
+
+settings.notifications = NotificationLevel.IMPORTANT_ONLY
+store.save(settings)
+recorder.sent.clear()
+manager.notify_deletion(1)
+if len(recorder.sent) != 1:
+    problems.append("an important event was not shown")
+print("Important   -> shown:", len(recorder.sent))
+sent = recorder.sent[0]
+print("actions:", [(a.key, a.label) for a in sent.actions])
+if not sent.actions or sent.actions[0].section != "Deletion":
+    problems.append("the notification has no button that opens Deletion")
+
+settings.notifications = NotificationLevel.ALL
+store.save(settings)
+recorder.sent.clear()
+manager.notify_event(classify_job_event(low))
+if len(recorder.sent) != 1:
+    problems.append("a routine event was not shown when all notifications are on")
+print("All         -> routine shown:", len(recorder.sent))
+
+# -- the real D-Bus path ------------------------------------------------
+print("\n== the real desktop ==")
+print("DBUS_SESSION_BUS_ADDRESS set:", bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS")))
+print("a notification service is available:", notifications_available())
+
+notifier = FreedesktopNotifier()
+started = notifier.start()
+print("the notifier started:", started)
+
+if started:
+    notification_id = notifier.notify(
+        "PAM test",
+        "The notification path works on this machine.",
+        [NotificationAction("open-section", "Open Storage", "Storage")],
+    )
+    print("notification id:", notification_id)
+    if notification_id is None:
+        problems.append("the notification could not be shown")
+    else:
+        print("buttons:", [(a.key, a.label) for a in notifier.actions_for(notification_id)])
+        if not notifier.actions_for(notification_id):
+            problems.append("the notification has no buttons")
+notifier.close()
+
+if not started:
+    print("NOTE: no desktop notification server on this machine; "
+          "the D-Bus path was not exercised here.")
+
+if problems:
+    print("\nPROBLEMS:")
+    for problem in problems:
+        print(" -", problem)
+    print("NOTIFICATIONS RESULT: FAIL")
+    sys.exit(1)
+print("NOTIFICATIONS RESULT: PASS")
+PY
+rc_notifications=${PIPESTATUS[0]}
+
 section "RESULT"
 echo "e2e exit: $rc"
 echo "replica_state exit: $rc_replica"
@@ -4928,8 +5064,10 @@ echo "portable_catalogue exit: $rc_portable_catalogue"
 echo "settings exit: $rc_settings"
 echo "navigation exit: $rc_navigation"
 echo "jobs_ui exit: $rc_jobs_ui"
+echo "notifications exit: $rc_notifications"
 if [ "$rc" -eq 0 ] && [ "$rc_replica" -eq 0 ] && [ "$rc_metadata" -eq 0 ] && [ "$rc_overrides" -eq 0 ] && [ "$rc_jobs" -eq 0 ] && [ "$rc_recovery" -eq 0 ] && [ "$rc_ingestion" -eq 0 ] && [ "$rc_replication" -eq 0 ] && [ "$rc_deletion" -eq 0 ] && [ "$rc_reconnect" -eq 0 ] && [ "$rc_integrity" -eq 0 ] && [ "$rc_tags" -eq 0 ] && [ "$rc_suggestions" -eq 0 ] && [ "$rc_filtering" -eq 0 ] && [ "$rc_groups" -eq 0 ] && [ "$rc_thumbnails" -eq 0 ] && [ "$rc_ui" -eq 0 ] && [ "$rc_quick_search" -eq 0 ] && [ "$rc_search" -eq 0 ] && [ "$rc_ingestion_ui" -eq 0 ] && [ "$rc_optical" -eq 0 ] && [ "$rc_extractors" -eq 0 ] && [ "$rc_storage" -eq 0 ] && [ "$rc_cloud" -eq 0 ] && [ "$rc_bandwidth" -eq 0 ] && [ "$rc_deletion_ui" -eq 0 ] && [ "$rc_recovery_ui" -eq 0 ] && [ "$rc_catalogue" -eq 0 ] && [ "$rc_portable_catalogue" -eq 0 ] && \
-[ "$rc_settings" -eq 0 ] && [ "$rc_navigation" -eq 0 ] && [ "$rc_jobs_ui" -eq 0 ]; then
+[ "$rc_settings" -eq 0 ] && [ "$rc_navigation" -eq 0 ] && [ "$rc_jobs_ui" -eq 0 ] && \
+[ "$rc_notifications" -eq 0 ]; then
   echo "TARGET VALIDATION: PASS (details above)"
 else
   echo "TARGET VALIDATION: FAIL (details above)"
